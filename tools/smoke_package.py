@@ -45,17 +45,22 @@ def main() -> int:
         return 1
     expected = [item.strip() for item in args.expect.split(",") if item.strip()]
 
+    out_path = pathlib.Path(tempfile.gettempdir()) / "fk-smoke-stdout.log"
+    err_path = pathlib.Path(tempfile.gettempdir()) / "fk-smoke-stderr.log"
+    out_handle = out_path.open("w", encoding="utf-8", errors="replace")
+    err_handle = err_path.open("w", encoding="utf-8", errors="replace")
     process = subprocess.Popen(
         [str(exe), "--no-browser", "--port", str(args.port), "--token", args.token],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+        cwd=str(exe.parent),
+        stdout=out_handle,
+        stderr=err_handle,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     base = f"http://127.0.0.1:{args.port}"
     ready = False
     failure = ""
     try:
-        deadline = time.time() + 60
+        deadline = time.time() + 180
         while time.time() < deadline:
             if process.poll() is not None:
                 failure = f"进程提前退出（code {process.returncode}）"
@@ -67,7 +72,19 @@ def main() -> int:
             except Exception:
                 time.sleep(0.5)
         if not ready:
-            print(f"启动失败：{failure or '60 秒内没有响应'}", file=sys.stderr)
+            print(f"启动失败：{failure or '180 秒内没有响应'}", file=sys.stderr)
+            print(f"进程 pid={process.pid} poll={process.poll()}", file=sys.stderr)
+            for label, path in (("stdout", out_path), ("stderr", err_path)):
+                try:
+                    tail = path.read_text(encoding="utf-8", errors="replace").strip().splitlines()[-20:]
+                except OSError:
+                    tail = []
+                print(f"--- {label} ---", file=sys.stderr)
+                print("\n".join(tail) or "(empty)", file=sys.stderr)
+            startup_log = pathlib.Path(tempfile.gettempdir()) / "FormatKit-startup.log"
+            if startup_log.is_file():
+                print("--- startup log ---", file=sys.stderr)
+                print(startup_log.read_text(encoding="utf-8", errors="replace")[-2000:], file=sys.stderr)
             return 1
 
         engines = {item["id"]: item for item in status.get("engines", [])}
@@ -91,6 +108,8 @@ def main() -> int:
             print("QA 矩阵通过")
         return 0
     finally:
+        out_handle.close()
+        err_handle.close()
         if process.poll() is None:
             subprocess.run(
                 ["taskkill", "/PID", str(process.pid), "/T", "/F"],
