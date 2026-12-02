@@ -432,6 +432,21 @@ def _relativize_media(markdown_path: Path, media_dir: Path) -> list[str]:
     return missing
 
 
+_LOCAL_MD_IMAGE = re.compile(r"!\[[^\]]*\]\(([^)\s]+)")
+_LOCAL_HTML_IMAGE = re.compile(r'<img[^>]+src="([^"]+)"', re.IGNORECASE)
+_REMOTE_IMAGE = re.compile(r"^(?:https?:|data:|file:|#)", re.IGNORECASE)
+
+
+def _local_image_refs(path: Path) -> list[str]:
+    """找出 HTML/Markdown 里指向本机相对路径的图片，转换不会自动打包它们。"""
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    refs = _LOCAL_MD_IMAGE.findall(text) + _LOCAL_HTML_IMAGE.findall(text)
+    return [ref for ref in refs if ref and not _REMOTE_IMAGE.match(ref)]
+
+
 def _pdf_to_markdown(source: Path, destination: Path, media_dir: Path) -> bool:
     """用 pymupdf4llm 输出带标题层级、表格和插图的 Markdown。
 
@@ -1483,6 +1498,14 @@ class ConversionService:
         source_ext = job.source.suffix.lower()
         extension = TARGETS[job.target]
         output_stem = Path(safe_filename(job.name)).stem or job.source.stem
+        if source_ext in {".html", ".htm", ".md", ".markdown"}:
+            local_images = _local_image_refs(job.source)
+            if local_images:
+                with self._lock:
+                    job.report.setdefault("warnings", []).append(
+                        f"源文件引用了 {len(local_images)} 张本地图片：HTML/Markdown "
+                        "转换不会自动打包这些图片，产物里可能缺图。"
+                    )
         self._raise_if_cancelled(job)
         with self._lock:
             job.progress = 30

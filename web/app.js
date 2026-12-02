@@ -107,7 +107,7 @@ async function initialize() {
     const status = await api("/api/status");
     state.status = status;
     renderEngines(status.engines);
-    elements.appVersion.textContent = status.version || "0.2";
+    elements.appVersion.textContent = status.version || "0.2.1";
     elements.outputPath.textContent = `输出到：${status.output_dir}`;
     elements.outputPath.title = status.output_dir;
     if (status.portable) {
@@ -286,6 +286,32 @@ function inferTarget(extension) {
   return "pdf";
 }
 
+function uploadFileWithProgress(form, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/upload");
+    xhr.setRequestHeader("X-FormatKit-Token", state.token);
+    xhr.upload.addEventListener("progress", (event) => {
+      if (event.lengthComputable) onProgress(event.loaded, event.total);
+    });
+    xhr.addEventListener("load", () => {
+      let payload = {};
+      try {
+        payload = JSON.parse(xhr.responseText || "{}");
+      } catch (error) {
+        payload = {};
+      }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve(payload);
+      } else {
+        reject(new Error(payload.error || `上传失败：${xhr.status}`));
+      }
+    });
+    xhr.addEventListener("error", () => reject(new Error("上传失败，请检查连接")));
+    xhr.send(form);
+  });
+}
+
 async function uploadFiles(fileList) {
   const files = [...fileList];
   if (!files.length) return;
@@ -305,7 +331,12 @@ async function uploadFiles(fileList) {
       setUploadStatus(`正在添加 ${index + 1}/${files.length}：${file.name}`);
       const form = new FormData();
       form.append("files", file, file.name);
-      const result = await api("/api/upload", { method: "POST", body: form });
+      const result = await uploadFileWithProgress(form, (loaded, total) => {
+        const percent = total ? Math.round((loaded * 100) / total) : 0;
+        setUploadStatus(
+          `正在上传 ${index + 1}/${files.length}：${file.name} ${percent}%`,
+        );
+      });
       for (const item of result.files) {
         state.files.push({
           ...item,

@@ -25,7 +25,9 @@ if (Test-Path -LiteralPath $target) {
 
 New-Item -ItemType Directory -Path $target -Force | Out-Null
 Write-Host "正在复制文件（体积较大，请稍候）…"
-robocopy $source $target /E /NFL /NDL /NJH /NJS /NP /XD "FormatKit_输出" | Out-Null
+robocopy $source $target /E /NFL /NDL /NJH /NJS /NP `
+  /XD "FormatKit_输出" "tests" "tools" "release" ".git" "__pycache__" `
+  "dist-lite" "dist-full" "dist-lite-build" "dist-full-build" | Out-Null
 if ($LASTEXITCODE -gt 7) {
   throw "复制失败（robocopy exit $LASTEXITCODE）"
 }

@@ -134,6 +134,8 @@ PDF 不保存 Word 的段落结构，PDF→Word 是按版面重建，不承诺 1
 - **带图片的 Markdown**（PDF→Markdown、Word→Markdown）会打成一个 zip 下载，
   里面是 `.md` 和同名 `_media/` 目录；解压后两者要放在同一目录，图片链接才是相对路径。
 - 多帧 TIFF / 动图会按每帧一页写入 PDF，任务说明里会提示帧数。
+- HTML/Markdown 里引用**本地图片**时，转换不会自动打包这些图片，任务说明会明确提示；
+  需要图片请改用带 _media 的方案（PDF/Word 转 Markdown）。
 
 ### 可能遇到的提示（都属正常）
 

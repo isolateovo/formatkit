@@ -31,6 +31,11 @@ if (-not $SkipPip) {
   & $pyExe @pyPre -m pip install --disable-pip-version-check -r requirements-build.txt
 }
 
+& $pyExe @pyPre tools\check_deps.py
+if ($LASTEXITCODE -ne 0) {
+  throw "打包依赖不完整：先执行 python -m pip install -r requirements.txt（或用不带 -SkipPip 的构建）"
+}
+
 if (Test-Path -LiteralPath (Join-Path $PSScriptRoot "build")) {
   Remove-Item -LiteralPath (Join-Path $PSScriptRoot "build") -Recurse -Force
 }

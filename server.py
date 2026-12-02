@@ -408,9 +408,36 @@ class FormatKitHandler(BaseHTTPRequestHandler):
         size = path.stat().st_size
         content_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
         fallback = path.name.encode("ascii", errors="replace").decode("ascii").replace('"', "_")
-        self.send_response(HTTPStatus.OK)
+
+        start, end = 0, size - 1
+        partial = False
+        range_header = (self.headers.get("Range") or "").strip()
+        if range_header:
+            match = re.match(r"bytes=(\d*)-(\d*)$", range_header)
+            if match:
+                first, last = match.group(1), match.group(2)
+                if first:
+                    start = int(first)
+                    end = int(last) if last else size - 1
+                elif last:
+                    start = max(0, size - int(last))
+                    end = size - 1
+                if size == 0 or start >= size or start > end:
+                    self.send_response(HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE)
+                    self.send_header("Content-Range", f"bytes */{size}")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                end = min(end, size - 1)
+                partial = True
+
+        length = end - start + 1 if size else 0
+        self.send_response(HTTPStatus.PARTIAL_CONTENT if partial else HTTPStatus.OK)
         self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(size))
+        self.send_header("Content-Length", str(length))
+        self.send_header("Accept-Ranges", "bytes")
+        if partial:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
         self.send_header(
             "Content-Disposition",
             f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(path.name)}",
@@ -419,8 +446,14 @@ class FormatKitHandler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
         with path.open("rb") as handle:
-            while chunk := handle.read(1024 * 1024):
+            handle.seek(start)
+            remaining = length
+            while remaining > 0:
+                chunk = handle.read(min(1024 * 1024, remaining))
+                if not chunk:
+                    break
                 self.wfile.write(chunk)
+                remaining -= len(chunk)
 
     def _json(self, payload: dict, status: HTTPStatus = HTTPStatus.OK) -> None:
         data = json.dumps(payload, ensure_ascii=False).encode("utf-8")

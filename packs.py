@@ -419,23 +419,37 @@ class PackManager:
         import urllib.error
         import urllib.request
 
-        target = Path(tempfile.gettempdir()) / f"formatkit-{spec.id}.zip"
-        # 以前中断留下的半截文件会让续传逻辑变得不可信，直接重下。
-        target.unlink(missing_ok=True)
+        # 固定 .part 路径：中断后下次从断点续传，不用重下 268MB
+        part = Path(tempfile.gettempdir()) / f"formatkit-{spec.id}.zip.part"
+        completed = False
         try:
-            request = urllib.request.Request(
-                url,
-                headers={"User-Agent": f"FormatKit/{version_string()}"},
-            )
+            existing = part.stat().st_size if part.exists() else 0
+            headers = {"User-Agent": f"FormatKit/{version_string()}"}
+            if existing:
+                headers["Range"] = f"bytes={existing}-"
+                state.message = f"尝试续传（已有 {existing / 1048576:.0f} MB）…"
+            request = urllib.request.Request(url, headers=headers)
             with urllib.request.urlopen(request, timeout=60) as response:
                 parsed = urlparse(response.geturl())
                 if parsed.scheme != "https":
                     raise PackError("下载地址不是 HTTPS，已停止")
-                total = int(response.headers.get("Content-Length") or 0)
-                downloaded = 0
+
+                if existing and response.status == 206:
+                    mode = "ab"
+                    downloaded = existing
+                    total = existing + int(response.headers.get("Content-Length") or 0)
+                elif response.status == 200:
+                    mode = "wb"
+                    downloaded = 0
+                    total = int(response.headers.get("Content-Length") or 0)
+                else:
+                    raise PackError(f"下载响应异常：HTTP {response.status}")
+                if total > MAX_ARCHIVE_BYTES:
+                    raise PackError("引擎包体积异常，已停止下载")
+
                 state.message = "正在下载…"
                 self._progress(state, downloaded, total)
-                with target.open("wb") as handle:
+                with part.open(mode) as handle:
                     while chunk := response.read(1024 * 1024):
                         handle.write(chunk)
                         downloaded += len(chunk)
@@ -444,8 +458,9 @@ class PackManager:
                         if downloaded - state.downloaded >= PROGRESS_STEP_BYTES:
                             self._progress(state, downloaded, total)
                 self._progress(state, downloaded, total or downloaded)
+            completed = True
 
-            trusted, reason = verify_archive(target, spec.archive, require_manifest=True)
+            trusted, reason = verify_archive(part, spec.archive, require_manifest=True)
             if not trusted:
                 raise PackError(reason)
             checksum_note = reason
@@ -453,19 +468,24 @@ class PackManager:
             state.status = "installing"
             state.message = "正在解压安装…"
             self._set(state)
-            install_archive(target)
+            install_archive(part)
             state.status = "done"
             state.message = f"安装完成（{checksum_note}）"
             state.downloaded = state.total = 0
             self._set(state)
-        except Exception as exc:  # noqa: BLE001 - 状态需要回显给界面
+        except Exception as exc:  # noqa: BLE001 - 状态要回显给界面
             if state.status != "done":
                 state.status = "failed"
                 state.error = str(exc)
-                state.message = "安装失败"
+                state.message = (
+                    "下载/安装失败，可重试（已保留断点）"
+                    if not completed
+                    else "安装失败"
+                )
                 self._set(state)
         finally:
-            target.unlink(missing_ok=True)
+            if completed:
+                part.unlink(missing_ok=True)
 
     def import_archive(self, archive_path: Path) -> dict:
         result = install_archive(archive_path)

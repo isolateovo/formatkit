@@ -59,6 +59,12 @@ jobs:
         run: |
           .\build.ps1 -Mode full -Repo "${{ github.repository }}" -Version "${{ steps.version.outputs.value }}" -SkipPip
 
+      - name: Smoke test packaged apps
+        shell: pwsh
+        run: |
+          python tools/smoke_package.py --exe "dist-lite/FormatKit/FormatKit.exe" --port 8791 --token smoke --qa
+          python tools/smoke_package.py --exe "dist-full/FormatKit/FormatKit.exe" --port 8792 --token smoke --expect "pdf2docx,pymupdf,pymupdf4llm,openpyxl,pillow,libreoffice,pandoc"
+
       - name: Build engine packs
         shell: pwsh
         run: |

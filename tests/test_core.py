@@ -348,6 +348,17 @@ class ConversionTest(unittest.TestCase):
         self.assertFalse(source.exists())
         self.assertTrue((self.outputs / job["output_name"]).is_file())
 
+    def test_local_image_reference_warns(self) -> None:
+        page = self.fixtures / "local-image.html"
+        page.write_text(
+            '<html><body><p>正文内容足够长，避免预检误判。</p>'
+            '<img src="./pic.png"></body></html>',
+            encoding="utf-8",
+        )
+        job = self._convert(page, "docx")
+        self.assertEqual(job["status"], "done", job["error"])
+        self.assertTrue(any("本地图片" in item for item in job["report"]["warnings"]))
+
     def test_image_applies_exif_orientation(self) -> None:
         from PIL import Image
 
