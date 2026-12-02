@@ -180,7 +180,7 @@ function renderPacks(progress = {}) {
         <div class="pack-head">
           <div>
             <strong>${escapeHtml(pack.name)}</strong>
-            <span class="quiet">约 ${pack.size_mb} MB</span>
+            <span class="quiet">安装后约 ${pack.size_mb} MB</span>
           </div>
           ${action}
         </div>

@@ -49,8 +49,8 @@ PDF 不保存 Word 的段落结构，PDF→Word 是按版面重建，不承诺 1
 
 | 引擎 | 体积 | 提供 |
 |---|---|---|
-| LibreOffice | 约 640 MB | Office/ODF → PDF 的稳定高保真路线、ODF 支持 |
-| Pandoc | 约 230 MB | DOCX / Markdown / HTML 之间的高保真互转 |
+| LibreOffice | 下载约 270 MB / 安装后 640 MB | Office/ODF → PDF 的稳定高保真路线、ODF 支持 |
+| Pandoc | 下载约 41 MB / 安装后 230 MB | DOCX / Markdown / HTML 之间的高保真互转 |
 
 安装方式两种：界面里一键下载（来自本仓库 Release），或者下载 `engines-*.zip` 后用「从本地 zip 导入」。
 装完立刻生效，不需要重启；文件只在本机解压，不上传。

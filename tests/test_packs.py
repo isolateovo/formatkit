@@ -57,6 +57,24 @@ class PackInstallTest(unittest.TestCase):
         self.assertIsNotNone(spec)
         self.assertEqual(packs.pack_download_url(spec), "")
 
+    def test_checksum_skips_when_manifest_missing(self) -> None:
+        archive = self._make_zip({"Pandoc/pandoc.exe": b"MZ fake"})
+        ok, note = packs.verify_archive(archive, "engines-pandoc-win64.zip")
+        self.assertTrue(ok)
+        self.assertIn("跳过", note)
+
+    def test_checksum_detects_mismatch(self) -> None:
+        archive = self._make_zip({"Pandoc/pandoc.exe": b"MZ fake"})
+        fake = {"engines-pandoc-win64.zip": "0" * 64}
+        original = packs._fetch_checksums
+        packs._fetch_checksums = lambda timeout=20.0: fake  # type: ignore[assignment]
+        try:
+            ok, note = packs.verify_archive(archive, "engines-pandoc-win64.zip")
+        finally:
+            packs._fetch_checksums = original  # type: ignore[assignment]
+        self.assertFalse(ok)
+        self.assertIn("SHA256", note)
+
 
 if __name__ == "__main__":
     unittest.main()
