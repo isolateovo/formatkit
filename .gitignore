@@ -12,3 +12,7 @@ venv/
 tmp_*
 *.log
 !engines/.gitkeep
+
+# 内部审查/交接文档不进公开仓库
+审查报告*.md
+*审查报告*.md
