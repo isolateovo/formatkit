@@ -60,12 +60,12 @@ jobs:
       - name: Build lite package
         shell: pwsh
         run: |
-          .\build.ps1 -Mode lite -Repo "${{ github.repository }}" -Version "${{ steps.version.outputs.value }}" -SkipPip
+          .\build.ps1 -Mode lite -Repo "${{ github.repository }}" -Version "${{ steps.version.outputs.value }}" -DistDir "dist-lite" -SkipPip
 
       - name: Build full package
         shell: pwsh
         run: |
-          .\build.ps1 -Mode full -Repo "${{ github.repository }}" -Version "${{ steps.version.outputs.value }}" -SkipPip
+          .\build.ps1 -Mode full -Repo "${{ github.repository }}" -Version "${{ steps.version.outputs.value }}" -DistDir "dist-full" -SkipPip
 
       - name: Smoke test packaged apps
         shell: pwsh
