@@ -1200,10 +1200,16 @@ class ConversionService:
                 raise ValueError("任务还在进行中，请先取消再移除")
             self.jobs.pop(job_id, None)
         if delete_output and job.output is not None:
-            try:
-                job.output.unlink(missing_ok=True)
-            except OSError:
-                pass
+            stem = job.output.stem
+            media = job.output.with_name(f"{stem}_media")
+            archive = job.output.with_name(f"{stem}.zip")
+            for target in (job.output, archive):
+                try:
+                    target.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            if media.is_dir():
+                shutil.rmtree(media, ignore_errors=True)
         self._drop_upload_if_orphan(job.upload_id)
         return True
 
@@ -1444,8 +1450,18 @@ class ConversionService:
             reserved = job.reserved
         if reserved is None:
             return
+        stem = reserved.stem
         try:
             reserved.unlink(missing_ok=True)
+        except OSError:
+            pass
+        # 失败时连同半截 _media 目录和打包 zip 一起清掉，避免后续同名任务永久跳号
+        media = reserved.with_name(f"{stem}_media")
+        archive = reserved.with_name(f"{stem}.zip")
+        if media.is_dir():
+            shutil.rmtree(media, ignore_errors=True)
+        try:
+            archive.unlink(missing_ok=True)
         except OSError:
             pass
 

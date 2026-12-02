@@ -43,6 +43,8 @@ def _boundary(content_type: str) -> bytes:
                 value = value[1:-1]
             if not value:
                 break
+            if len(value) > 70:
+                raise MultipartError("multipart boundary 超过 RFC 上限 70 字符")
             return value.encode("latin-1")
     raise MultipartError("缺少 multipart boundary")
 
@@ -87,7 +89,7 @@ def iter_parts(
 ) -> Iterator[Part]:
     boundary = _boundary(content_type)
     delimiter = b"--" + boundary
-    keep = len(delimiter) + 8
+    keep = len(delimiter) + 16
     state = "preamble"
     buffer = b""
     remaining = content_length
@@ -166,7 +168,9 @@ def iter_parts(
                     continue
 
                 if state == "body":
-                    index = buffer.find(delimiter)
+                    # 必须匹配「CRLF + boundary」：文件内容里单独出现 --boundary 不应截断
+                    marker = b"\r\n" + delimiter
+                    index = buffer.find(marker)
                     if index < 0:
                         keepable = max(0, len(buffer) - keep)
                         if keepable:
@@ -174,8 +178,6 @@ def iter_parts(
                             buffer = buffer[keepable:]
                         break
                     data = buffer[:index]
-                    if data.endswith(b"\r\n"):
-                        data = data[:-2]
                     flush(data, part_file is not None)
                     if part_file is not None:
                         part_file.close()
@@ -187,7 +189,7 @@ def iter_parts(
                     part_path = None
                     part_size = 0
                     field_buffer = bytearray()
-                    buffer = buffer[index + len(delimiter):]
+                    buffer = buffer[index + len(marker):]
                     state = "after-delimiter"
                     yield Part(
                         name=name,

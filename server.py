@@ -135,10 +135,13 @@ class FormatKitHandler(BaseHTTPRequestHandler):
             job_id = unquote(parsed.path.rsplit("/", 1)[-1])
             try:
                 output, _name = self.server.service.job_download(job_id)
-            except ValueError:
+            except (ValueError, FileNotFoundError):
                 self._json({"error": "产物不存在或尚未完成"}, HTTPStatus.NOT_FOUND)
                 return
-            self._serve_file(output)
+            try:
+                self._serve_file(output)
+            except FileNotFoundError:
+                self._json({"error": "产物已被移动或删除"}, HTTPStatus.NOT_FOUND)
             return
         self._json({"error": "页面不存在"}, HTTPStatus.NOT_FOUND)
 
@@ -281,6 +284,8 @@ class FormatKitHandler(BaseHTTPRequestHandler):
         except Exception:
             saved.unlink(missing_ok=True)
             raise
+        # 没有读完整个 body，保持连接会导致下一个请求读到残留字节
+        self.close_connection = True
         self._json({
             "ok": True,
             "status": "installing",
@@ -404,6 +409,11 @@ class FormatKitHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def setup(self) -> None:
+        super().setup()
+        # 客户端发一半 body 就挂起时，rfile.read 不能永久阻塞
+        self.connection.settimeout(60)
+
     def _serve_file(self, path: Path) -> None:
         size = path.stat().st_size
         content_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
@@ -422,6 +432,13 @@ class FormatKitHandler(BaseHTTPRequestHandler):
                 elif last:
                     start = max(0, size - int(last))
                     end = size - 1
+                else:
+                    # "bytes=-" 两端都空，按 RFC 返回 416
+                    self.send_response(HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE)
+                    self.send_header("Content-Range", f"bytes */{size}")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
                 if size == 0 or start >= size or start > end:
                     self.send_response(HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE)
                     self.send_header("Content-Range", f"bytes */{size}")

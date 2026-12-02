@@ -133,10 +133,12 @@ def load_config() -> dict:
 
 def download_base() -> str:
     """引擎包下载根地址；空字符串代表没有可用下载源（仍可离线导入）。"""
-    config = load_config()
-    base = str(config.get("pack_base") or "").strip()
+    # pack_base 只认环境变量（开发/镜像用）；config 里的值不再生效，
+    # 避免一份可写配置就能把下载源整个换掉。
+    base = str(os.environ.get("FORMATKIT_PACK_BASE") or "").strip()
     if base:
         return base.rstrip("/")
+    config = load_config()
     repo = str(config.get("repo") or "").strip().strip("/")
     if repo and "/" in repo:
         return f"https://github.com/{repo}/releases/latest/download"
@@ -225,7 +227,12 @@ def verify_archive(
 
     在线下载必须带校验清单；本地导入的包由用户自己负责，缺清单时放行并提示。
     """
-    expected = _fetch_checksums().get(archive_name)
+    embedded = load_config().get("engines_sha256")
+    expected = ""
+    if isinstance(embedded, dict):
+        expected = str(embedded.get(archive_name) or "").strip().lower()
+    if not expected:
+        expected = _fetch_checksums().get(archive_name)
     if not expected:
         if require_manifest:
             return False, "发布页缺少 SHA256SUMS-engines.txt，已拒绝安装（可改用离线导入）"

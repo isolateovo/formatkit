@@ -78,6 +78,20 @@ class MultipartTests(unittest.TestCase):
                 )
             self.assertEqual(list(pathlib.Path(tmp).glob("fk-part-*")), [])
 
+    def test_boundary_bytes_inside_content_are_kept(self) -> None:
+        """内容里出现 --boundary 但没有前置 CRLF 时，不能被当成结束标记截断。"""
+        body, content_type = build_body([
+            (
+                {"Content-Disposition": 'form-data; name="files"; filename="a.bin"'},
+                b"abc--fkboundaryXYZdef",
+            )
+        ])
+        parts = list(iter_parts(io.BytesIO(body), content_type, len(body)))
+        try:
+            self.assertEqual(parts[0].path.read_bytes(), b"abc--fkboundaryXYZdef")
+        finally:
+            parts[0].path.unlink(missing_ok=True)
+
     def test_missing_boundary_is_rejected(self) -> None:
         with self.assertRaises(MultipartError):
             list(iter_parts(io.BytesIO(b"x"), "multipart/form-data", 1))

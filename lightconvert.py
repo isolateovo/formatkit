@@ -105,7 +105,14 @@ def _com_apps_for(extension: str):
             yield progid, label
 
 
-COM_TIMEOUT_S = float(os.environ.get("FORMATKIT_COM_TIMEOUT_S", "120") or 0)
+_RAW_COM_TIMEOUT = os.environ.get("FORMATKIT_COM_TIMEOUT_S")
+if _RAW_COM_TIMEOUT is None or _RAW_COM_TIMEOUT.strip() == "":
+    COM_TIMEOUT_S = 120.0
+else:
+    try:
+        COM_TIMEOUT_S = max(0.0, float(_RAW_COM_TIMEOUT))
+    except ValueError:
+        COM_TIMEOUT_S = 120.0
 
 
 def _com_process_id(app) -> int | None:
@@ -182,6 +189,29 @@ def _tasklist_pids(progid: str) -> set[int]:
     return found
 
 
+def _pid_has_visible_window(pid: int) -> bool:
+    """用户手动打开的 Office 通常有可见主窗口；兜底差集时据此排除，避免误杀。"""
+    try:
+        import win32gui
+        import win32process
+
+        found = []
+
+        def callback(hwnd, _extra):
+            if not win32gui.IsWindowVisible(hwnd):
+                return True
+            _thread, owner = win32process.GetWindowThreadProcessId(hwnd)
+            if owner == pid:
+                found.append(hwnd)
+                return False
+            return True
+
+        win32gui.EnumWindows(callback, None)
+        return bool(found)
+    except Exception:
+        return False
+
+
 def _kill_pids(pids: list[int]) -> None:
     for pid in pids:
         _kill_process_tree(pid)
@@ -227,7 +257,11 @@ def office_to_pdf(
             app = win32com.client.DispatchEx(progid)
             pid = _com_process_id(app)
             # Hwnd 取不到时（部分 WPS/无窗口实例），用启动前后新增的 PID 兜底
-            watch_pids = {pid} if pid else (_tasklist_pids(progid) - before)
+            new_pids = _tasklist_pids(progid) - before if not pid else set()
+            # 差集里可能有用户刚手动打开的 Office，排除带可见窗口的
+            watch_pids = {pid} if pid else {
+                item for item in new_pids if not _pid_has_visible_window(item)
+            }
             if watch_pids and COM_TIMEOUT_S > 0:
                 watchdog = threading.Timer(
                     COM_TIMEOUT_S, _kill_pids, args=(sorted(watch_pids),)

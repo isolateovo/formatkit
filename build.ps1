@@ -102,13 +102,26 @@ foreach ($extra in @("LICENSE", "README.md", "CHANGELOG.md", "启动_FormatKit.c
   }
 }
 
-# 下载源配置：精简包靠它找到 GitHub Release 里的引擎包。
+# 把引擎包的哈希写进 config：下载时优先用包内校验值，减少对同一网络源的依赖
+$engineHashes = [ordered]@{}
+$sumsFile = Join-Path $releaseDir "SHA256SUMS-engines.txt"
+if (Test-Path -LiteralPath $sumsFile) {
+  foreach ($line in Get-Content -LiteralPath $sumsFile -Encoding ASCII) {
+    $trimmed = $line.Trim()
+    if ($trimmed -match '^([0-9a-fA-F]{64})\s+(\S+)$') {
+      $engineHashes[$matches[2]] = $matches[1].ToLower()
+    }
+  }
+}
+
+# 更新源配置（发布后在这里找到 GitHub Release 下载地址）
 $config = [ordered]@{
   name         = "FormatKit"
   version      = $Version
   mode         = $Mode
   repo         = $Repo
   built_at     = (Get-Date).ToString("yyyy-MM-ddTHH:mm:ssK")
+  engines_sha256 = $engineHashes
 } | ConvertTo-Json -Depth 4
 $configPath = Join-Path $package "FormatKit.config.json"
 [System.IO.File]::WriteAllText($configPath, $config, (New-Object System.Text.UTF8Encoding($false)))

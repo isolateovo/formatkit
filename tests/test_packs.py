@@ -57,6 +57,33 @@ class PackInstallTest(unittest.TestCase):
         self.assertIsNotNone(spec)
         self.assertEqual(packs.pack_download_url(spec), "")
 
+    def test_embedded_checksum_is_used_without_network(self) -> None:
+        import hashlib
+
+        archive = self._make_zip({"Pandoc/pandoc.exe": b"MZ fake"})
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        config = self.root / "FormatKit.config.json"
+        config.write_text(
+            '{"repo": "isolateovo/formatkit", "engines_sha256": {"pack.zip": "'
+            + digest + '"}}',
+            encoding="utf-8",
+        )
+        original_config = packs.config_file
+        original_fetch = packs._fetch_checksums
+        packs.config_file = lambda: config  # type: ignore[assignment]
+
+        def boom(timeout: float = 20.0) -> dict:
+            raise AssertionError("有包内校验值就不该联网取清单")
+
+        packs._fetch_checksums = boom  # type: ignore[assignment]
+        try:
+            ok, note = packs.verify_archive(archive, "pack.zip", require_manifest=True)
+        finally:
+            packs.config_file = original_config  # type: ignore[assignment]
+            packs._fetch_checksums = original_fetch  # type: ignore[assignment]
+        self.assertTrue(ok, note)
+        self.assertIn("通过", note)
+
     def test_checksum_skips_when_manifest_missing(self) -> None:
         archive = self._make_zip({"Pandoc/pandoc.exe": b"MZ fake"})
         ok, note = packs.verify_archive(archive, "engines-pandoc-win64.zip")

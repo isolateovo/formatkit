@@ -33,6 +33,10 @@
 - 上传显示百分比进度；下载支持 Range 断点续传；引擎包下载可续传
 - HTML/Markdown 引用本地图片时给出「不会自动打包」警告
 - 构建前强制依赖自检；Release 流水线增加打包产物冒烟 + QA 矩阵门禁
+- multipart 边界按 CRLF 匹配、读超时 60 秒、boundary 限 70 字符；Range 的 bytes=- 返回 416
+- 删除任务连带清理 _media 与打包 zip；失败任务清理半截媒体目录
+- COM 超时环境变量为空时回退 120 秒；PID 差集排除有可见窗口的 Office
+- 引擎包哈希写入 config，pack_base 只允许环境变量覆盖；requirements 补 beautifulsoup4；.cmd 改 CRLF
 - 新增取消任务：排队任务立即取消，运行中的任务在页边界/子进程检查点停止并清理半成品
 - 版本号统一为 0.2.1；README 体积描述修正，并补充「安装与副作用」说明
 

@@ -49,6 +49,11 @@ jobs:
           choco install libreoffice-fresh -y --no-progress
           choco install pandoc -y --no-progress
 
+      - name: Build engine packs
+        shell: pwsh
+        run: |
+          .\tools\build-engine-packs.ps1
+
       - name: Build lite package
         shell: pwsh
         run: |
@@ -64,11 +69,6 @@ jobs:
         run: |
           python tools/smoke_package.py --exe "dist-lite/FormatKit/FormatKit.exe" --port 8791 --token smoke --qa
           python tools/smoke_package.py --exe "dist-full/FormatKit/FormatKit.exe" --port 8792 --token smoke --expect "pdf2docx,pymupdf,pymupdf4llm,openpyxl,pillow,libreoffice,pandoc"
-
-      - name: Build engine packs
-        shell: pwsh
-        run: |
-          .\tools\build-engine-packs.ps1
 
       - name: Publish release assets
         uses: softprops/action-gh-release@v2
