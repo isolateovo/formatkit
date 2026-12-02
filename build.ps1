@@ -19,8 +19,12 @@ if (-not $Repo -and -not $AllowNoRepo) {
 $pyExe = "python"
 $pyPre = @()
 if (Get-Command py -ErrorAction SilentlyContinue) {
-  $pyExe = "py"
-  $pyPre = @("-3.12")
+  # launcher 存在不代表注册了 3.12（Actions 的 setup-python 就常见），先试一次
+  & py -3.12 -c "import sys" 2>$null | Out-Null
+  if ($LASTEXITCODE -eq 0) {
+    $pyExe = "py"
+    $pyPre = @("-3.12")
+  }
 }
 
 $releaseDir = Join-Path $PSScriptRoot "release"
