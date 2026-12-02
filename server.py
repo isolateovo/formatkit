@@ -6,6 +6,7 @@ import hmac
 import json
 import mimetypes
 import os
+import re
 import secrets
 import subprocess
 import sys
@@ -70,8 +71,11 @@ class FormatKitHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def log_message(self, fmt: str, *args) -> None:
-        if sys.stderr is not None:
-            sys.stderr.write("[FormatKit] " + (fmt % args) + "\n")
+        if sys.stderr is None:
+            return
+        # 下载链接带 token，日志里必须打码
+        message = re.sub(r"(token=)[^&\s\"]+", r"\1***", fmt % args)
+        sys.stderr.write("[FormatKit] " + message + "\n")
 
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
@@ -273,20 +277,21 @@ class FormatKitHandler(BaseHTTPRequestHandler):
             target = bundle_root() / "启动_FormatKit.cmd"
         if not target.exists():
             raise ValueError("找不到程序入口，无法创建快捷方式")
-        desktop = Path(os.environ.get("USERPROFILE", str(Path.home()))) / "Desktop"
-        desktop.mkdir(parents=True, exist_ok=True)
-        shortcut = desktop / "FormatKit.lnk"
 
         def ps_quote(value: str) -> str:
             return "'" + str(value).replace("'", "''") + "'"
 
+        # 桌面路径交给 Windows 自己解析：OneDrive 重定向后仍然落在真实桌面。
         script = (
+            "$desktop = [Environment]::GetFolderPath('Desktop');"
             "$ws = New-Object -ComObject WScript.Shell;"
-            f"$s = $ws.CreateShortcut({ps_quote(shortcut)});"
+            "$path = Join-Path $desktop 'FormatKit.lnk';"
+            f"$s = $ws.CreateShortcut($path);"
             f"$s.TargetPath = {ps_quote(target)};"
             f"$s.WorkingDirectory = {ps_quote(target.parent)};"
             f"$s.IconLocation = {ps_quote(str(target) + ',0')};"
-            "$s.Save()"
+            "$s.Save();"
+            "Write-Output $path"
         )
         completed = subprocess.run(
             ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
@@ -297,7 +302,9 @@ class FormatKitHandler(BaseHTTPRequestHandler):
         )
         if completed.returncode != 0:
             raise ValueError((completed.stderr or "创建快捷方式失败")[-300:])
-        self._json({"ok": True, "path": str(shortcut)})
+        shortcut = (completed.stdout or "").strip().splitlines()
+        path = shortcut[-1].strip() if shortcut else ""
+        self._json({"ok": True, "path": path or "桌面"})
 
     def _authorized(self) -> bool:
         origin = self.headers.get("Origin")

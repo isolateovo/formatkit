@@ -242,6 +242,37 @@ class ConversionTest(unittest.TestCase):
         self.assertFalse(result["details"].get("scanned"), result["details"])
         self.assertTrue(result["can_convert"], result["warnings"])
 
+    def test_pdf_to_xlsx_does_not_create_formulas(self) -> None:
+        """PDF 原文以 = + - @ 开头时，必须按文本写入，不能被 Excel 当公式执行。"""
+        import pymupdf
+        from openpyxl import load_workbook
+
+        source = self.fixtures / "formula.pdf"
+        document = pymupdf.open()
+        page = document.new_page()
+        page.insert_text((72, 80), "=SUM(A1:A2)", fontsize=12)
+        page.insert_text((72, 110), "@cmd|' /C calc'!A0", fontsize=12)
+        page.insert_text((72, 140), "\\-5", fontsize=12)
+        document.save(source)
+        document.close()
+
+        job = self._convert(source, "xlsx")
+        self.assertEqual(job["status"], "done", job["error"])
+        workbook = load_workbook(self.outputs / job["output_name"])
+        try:
+            cells = [
+                cell
+                for row in workbook.active.iter_rows()
+                for cell in row
+                if cell.value
+            ]
+        finally:
+            workbook.close()
+        texts = [str(cell.value) for cell in cells]
+        self.assertIn("=SUM(A1:A2)", texts)
+        self.assertIn("@cmd|' /C calc'!A0", texts)
+        self.assertTrue(all(cell.data_type != "f" for cell in cells))
+
     def test_output_reservation_is_unique(self) -> None:
         """并发选名必须是原子占位：两次占位得到两个不同的真实文件。"""
         from core import unique_path

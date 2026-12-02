@@ -163,6 +163,11 @@ def _run_command(command: list[str], timeout: int = 240, cwd: Path | None = None
             process.kill()
         except Exception:
             pass
+        # 收尸：不 drain 会留下僵尸句柄，长会话里累积
+        try:
+            process.communicate(timeout=5)
+        except Exception:
+            pass
         raise RuntimeError(
             f"转换超过 {timeout} 秒仍未完成，已终止子进程。"
             "文件过大或版面过于复杂时可以只转换前几页，或改用其它目标格式。"
@@ -321,6 +326,14 @@ def _sheet_name(page_index: int, table_index: int, used: set[str]) -> str:
     return candidate
 
 
+def _excel_cell_value(cell, value):
+    """写单元格时挡住公式注入：PDF 原文以 = + - @ 开头的文本必须按字符串存。"""
+    cell.value = value
+    if isinstance(value, str) and value[:1] in ("=", "+", "-", "@"):
+        cell.data_type = "s"
+    return cell
+
+
 def _pdf_to_excel(source: Path, destination: Path) -> dict:
     """抽取 PDF 里的表格写成 Excel；没有表格时导出分页文字，避免空文件。"""
     from openpyxl import Workbook
@@ -346,7 +359,7 @@ def _pdf_to_excel(source: Path, destination: Path) -> dict:
                 sheet = workbook.create_sheet(_sheet_name(page_index, table_index, used_names))
                 for row_index, row in enumerate(rows, start=1):
                     for column_index, value in enumerate(row, start=1):
-                        cell = sheet.cell(row=row_index, column=column_index, value=value)
+                        cell = _excel_cell_value(sheet.cell(row=row_index, column=column_index), value)
                         cell.alignment = Alignment(wrap_text=True, vertical="top")
                         if row_index == 1:
                             cell.font = Font(bold=True)
@@ -361,10 +374,10 @@ def _pdf_to_excel(source: Path, destination: Path) -> dict:
             content = (text or "").strip()
             if not content:
                 continue
-            sheet.cell(row=row, column=1, value=f"第 {page_index} 页").font = Font(bold=True)
+            _excel_cell_value(sheet.cell(row=row, column=1), f"第 {page_index} 页").font = Font(bold=True)
             row += 1
             for line in content.splitlines():
-                sheet.cell(row=row, column=1, value=line)
+                _excel_cell_value(sheet.cell(row=row, column=1), line)
                 row += 1
             row += 1
         sheet.column_dimensions["A"].width = 90

@@ -89,7 +89,9 @@ def validate(target: str, payload: bytes, label: str) -> None:
         text = "".join(page.get_text() for page in doc)
         pages = doc.page_count
         doc.close()
-        check(f"{label}: PDF 可打开 / {pages} 页 / {len(text)} 字", pages >= 1 and len(payload) > 800, payload[:40].hex())
+        expects_text = "图片" not in label and "png" not in label.lower()
+        ok = pages >= 1 and len(payload) > 1500 and (bool(text.strip()) if expects_text else True)
+        check(f"{label}: PDF 可打开 / {pages} 页 / {len(text)} 字", ok, payload[:40].hex())
     elif target == "docx":
         import io as _io
 
