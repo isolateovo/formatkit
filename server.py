@@ -151,6 +151,7 @@ class FormatKitHandler(BaseHTTPRequestHandler):
                 result = self.server.service.preflight(
                     str(body.get("file_id", "")),
                     str(body.get("target", "")),
+                    blocking=False,
                 )
                 self._json(result)
                 return

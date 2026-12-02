@@ -48,6 +48,15 @@ def run(source: pathlib.Path, target: str):
         data=json.dumps({"file_id": item["id"], "target": target}).encode(),
         headers={"Content-Type": "application/json"},
     )
+    # 预检现在是非阻塞的：PDF 还在后台分析时会返回 pending，轮询到出结果为止
+    deadline = time.time() + 120
+    while pre.get("pending") and time.time() < deadline:
+        time.sleep(0.1)
+        pre = request(
+            "/api/preflight",
+            data=json.dumps({"file_id": item["id"], "target": target}).encode(),
+            headers={"Content-Type": "application/json"},
+        )
     if not pre["can_convert"]:
         return pre, None
     jobs = request(

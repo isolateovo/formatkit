@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 import re
 import shutil
@@ -12,7 +13,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import BinaryIO
+from typing import Any, BinaryIO
 
 from engines import Engines
 import lightconvert
@@ -43,6 +44,75 @@ MAX_FILES_PER_JOB = 50
 
 class JobCancelled(RuntimeError):
     """用户主动取消。与转换失败区分开，界面显示“已取消”。"""
+
+
+class Pdf2DocxProgress(logging.Handler):
+    """把 pdf2docx 自带的「(i/N) Page x」日志翻译成任务进度。
+
+    pdf2docx 不提供回调，但每页都会写一条日志；按线程绑定回调，
+    并发跑多个 PDF→Word 时不会串台。
+    """
+
+    def __init__(self) -> None:
+        super().__init__(level=logging.INFO)
+        self._callbacks: dict[int, Any] = {}
+        self._phase: dict[int, str] = {}
+        self._lock = threading.Lock()
+        self._active = 0
+        self._previous_level: int | None = None
+
+    def bind(self, thread_id: int, callback) -> None:
+        with self._lock:
+            self._callbacks[thread_id] = callback
+            self._phase[thread_id] = "open"
+            self._active += 1
+            if self._active == 1:
+                root = logging.getLogger()
+                # pdf2docx 用 root logger 打 INFO；默认 WARNING 级别会把进度日志吞掉
+                if root.level > logging.INFO or root.level == logging.NOTSET:
+                    self._previous_level = root.level
+                    root.setLevel(logging.INFO)
+
+    def unbind(self, thread_id: int) -> None:
+        with self._lock:
+            self._callbacks.pop(thread_id, None)
+            self._phase.pop(thread_id, None)
+            self._active = max(0, self._active - 1)
+            if self._active == 0 and self._previous_level is not None:
+                logging.getLogger().setLevel(self._previous_level)
+                self._previous_level = None
+
+    def emit(self, record: logging.LogRecord) -> None:
+        thread_id = record.thread
+        with self._lock:
+            callback = self._callbacks.get(thread_id)
+        if callback is None:
+            return
+        try:
+            message = record.getMessage()
+            if "[3/4]" in message:
+                with self._lock:
+                    self._phase[thread_id] = "parse"
+                callback(0.10)
+                return
+            if "[4/4]" in message:
+                with self._lock:
+                    self._phase[thread_id] = "make"
+                callback(0.70)
+                return
+            match = re.search(r"\((\d+)/(\d+)\)\s+Page", message)
+            if match:
+                index, total = int(match.group(1)), max(1, int(match.group(2)))
+                with self._lock:
+                    phase = self._phase.get(thread_id, "parse")
+                ratio = min(1.0, index / total)
+                callback(0.10 + 0.55 * ratio if phase == "parse" else 0.70 + 0.25 * ratio)
+        except Exception:
+            pass
+
+
+_PDF2DOCX_PROGRESS = Pdf2DocxProgress()
+logging.getLogger().addHandler(_PDF2DOCX_PROGRESS)
 
 
 def worker_count() -> int:
@@ -576,8 +646,13 @@ class ConversionService:
         self.jobs: dict[str, Job] = {}
         self._lock = threading.RLock()
         self._pdf_cache: dict[str, dict] = {}
+        self._pdf_events: dict[str, threading.Event] = {}
         self._executor = ThreadPoolExecutor(
             max_workers=worker_count(), thread_name_prefix="formatkit"
+        )
+        # 预检单独用一个小池：它不该排在转换任务后面，也不该占 HTTP 线程
+        self._inspect_pool = ThreadPoolExecutor(
+            max_workers=2, thread_name_prefix="formatkit-inspect"
         )
 
     def refresh_engines(self) -> None:
@@ -586,6 +661,7 @@ class ConversionService:
 
     def shutdown(self) -> None:
         self._executor.shutdown(wait=False, cancel_futures=True)
+        self._inspect_pool.shutdown(wait=False, cancel_futures=True)
         self._temp.cleanup()
 
     def add_upload_file(self, name: str, source: Path) -> Upload:
@@ -611,6 +687,8 @@ class ConversionService:
         item = Upload(upload_id, original, target, size)
         with self._lock:
             self.uploads[upload_id] = item
+        # 上传完就在后台预热预检，用户选格式时通常已经算好
+        self._schedule_inspect(item)
         return item
 
     def add_upload(self, name: str, stream: BinaryIO) -> Upload:
@@ -634,9 +712,11 @@ class ConversionService:
         item = Upload(upload_id, original, target, size)
         with self._lock:
             self.uploads[upload_id] = item
+        # 上传完就在后台预热预检，用户选格式时通常已经算好
+        self._schedule_inspect(item)
         return item
 
-    def preflight(self, upload_id: str, target: str) -> dict:
+    def preflight(self, upload_id: str, target: str, blocking: bool = True) -> dict:
         if target not in TARGETS:
             raise ValueError("未知目标格式")
         upload = self._get_upload(upload_id)
@@ -705,7 +785,11 @@ class ConversionService:
             return result
 
         if source_ext == ".pdf":
-            pdf_info = self._inspect(upload)
+            pdf_info = self._inspect(upload, blocking=blocking)
+            if pdf_info is None:
+                result["pending"] = True
+                result["status"] = "checking"
+                return result
             result["details"] = pdf_info
             if pdf_info.get("error"):
                 result["warnings"].append(pdf_info["error"])
@@ -1025,8 +1109,48 @@ class ConversionService:
             raise ValueError("上传记录不存在，请重新添加文件")
         return upload
 
-    def _inspect(self, upload: Upload) -> dict:
-        """预检页数/文字层只算一次；同一个文件反复切目标格式时省掉重复解析。"""
+    def _schedule_inspect(self, upload: Upload) -> threading.Event:
+        """上传后立刻在后台预热 PDF 预检，别等用户点开目标格式才算。"""
+        with self._lock:
+            event = self._pdf_events.get(upload.id)
+            if event is not None:
+                return event
+            event = threading.Event()
+            self._pdf_events[upload.id] = event
+        if upload.path.suffix.lower() == ".pdf":
+            self._inspect_pool.submit(self._inspect_worker, upload, event)
+        else:
+            event.set()
+        return event
+
+    def _inspect_worker(self, upload: Upload, event: threading.Event) -> None:
+        try:
+            info = inspect_pdf(upload.path)
+        except Exception as exc:
+            info = {
+                "pages": 0,
+                "characters": 0,
+                "textual": False,
+                "scanned": False,
+                "encrypted": False,
+                "error": f"预检失败：{exc}",
+            }
+        with self._lock:
+            self._pdf_cache[upload.id] = info
+        event.set()
+
+    def _inspect(self, upload: Upload, blocking: bool = True) -> dict | None:
+        """预检页数/文字层只算一次；blocking=False 时未算完返回 None。"""
+        with self._lock:
+            cached = self._pdf_cache.get(upload.id)
+        if cached is not None:
+            return cached
+        if upload.path.suffix.lower() != ".pdf":
+            return inspect_pdf(upload.path)
+        event = self._schedule_inspect(upload)
+        if not blocking:
+            return None
+        event.wait(timeout=300)
         with self._lock:
             cached = self._pdf_cache.get(upload.id)
         if cached is None:
@@ -1088,6 +1212,10 @@ class ConversionService:
         with self._lock:
             job.reserved = path
         return path
+
+    def _update_progress(self, job: Job, percent: float) -> None:
+        with self._lock:
+            job.progress = max(job.progress, min(95, int(percent)))
 
     @staticmethod
     def _raise_if_cancelled(job: Job) -> None:
@@ -1240,16 +1368,24 @@ class ConversionService:
 
             self._raise_if_cancelled(job)
             destination = self._reserve(job, output_stem, ".docx")
-            with tempfile.TemporaryDirectory(dir=self.work_root) as temp_dir:
-                temporary = Path(temp_dir) / destination.name
-                converter = Converter(str(job.source))
-                try:
-                    converter.convert(str(temporary), **_pdf2docx_options())
-                finally:
-                    converter.close()
-                if not temporary.is_file():
-                    raise RuntimeError("PDF→Word 未生成产物")
-                shutil.copy2(temporary, destination)
+            thread_id = threading.get_ident()
+            _PDF2DOCX_PROGRESS.bind(
+                thread_id,
+                lambda ratio: self._update_progress(job, 10 + ratio * 85),
+            )
+            try:
+                with tempfile.TemporaryDirectory(dir=self.work_root) as temp_dir:
+                    temporary = Path(temp_dir) / destination.name
+                    converter = Converter(str(job.source))
+                    try:
+                        converter.convert(str(temporary), **_pdf2docx_options())
+                    finally:
+                        converter.close()
+                    if not temporary.is_file():
+                        raise RuntimeError("PDF→Word 未生成产物")
+                    shutil.copy2(temporary, destination)
+            finally:
+                _PDF2DOCX_PROGRESS.unbind(thread_id)
             self._raise_if_cancelled(job)
             with self._lock:
                 job.report["kept"] = ["可见文字", "基础段落", "图片和部分表格"]

@@ -352,6 +352,7 @@ async function refreshPreflight() {
     return;
   }
   const currentTarget = state.target;
+  let pending = false;
   await Promise.all(state.files.map(async (file) => {
     file.checking = true;
     file.error = "";
@@ -362,14 +363,24 @@ async function refreshPreflight() {
       });
       if (state.target === currentTarget) {
         file.preflight = result;
+        if (result.pending) {
+          pending = true;
+        }
       }
     } catch (error) {
       file.error = error.message;
     } finally {
-      file.checking = false;
+      if (!file.preflight || !file.preflight.pending) {
+        file.checking = false;
+      }
     }
   }));
   renderFiles();
+  if (pending && state.target === currentTarget) {
+    // 预检还在后台跑：不阻塞请求，400ms 后再问一次
+    window.clearTimeout(refreshPreflight.timer);
+    refreshPreflight.timer = window.setTimeout(refreshPreflight, 400);
+  }
 }
 
 function statusFor(file) {

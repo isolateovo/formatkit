@@ -287,6 +287,46 @@ class ConversionTest(unittest.TestCase):
             first.unlink(missing_ok=True)
             second.unlink(missing_ok=True)
 
+    def test_preflight_can_return_pending_without_blocking(self) -> None:
+        """预检未算完时立刻返回 pending，HTTP 线程不被 500 页 PDF 卡住。"""
+        import threading
+
+        import core as core_module
+
+        gate = threading.Event()
+        original = core_module.inspect_pdf
+
+        def slow_inspect(_path):
+            gate.wait(10)
+            return {
+                "pages": 1,
+                "characters": 100,
+                "textual": True,
+                "scanned": False,
+                "encrypted": False,
+            }
+
+        core_module.inspect_pdf = slow_inspect  # type: ignore[assignment]
+        try:
+            upload = self._upload(self.pdf)
+            started = time.time()
+            first = self.service.preflight(upload.id, "docx", blocking=False)
+            self.assertLess(time.time() - started, 1.0, "非阻塞预检不应等 PDF 分析")
+            self.assertTrue(first.get("pending"), first)
+            gate.set()
+            result = first
+            deadline = time.time() + 5
+            while time.time() < deadline:
+                result = self.service.preflight(upload.id, "docx", blocking=False)
+                if not result.get("pending"):
+                    break
+                time.sleep(0.05)
+            self.assertFalse(result.get("pending"), result)
+            self.assertTrue(result["can_convert"], result)
+        finally:
+            gate.set()
+            core_module.inspect_pdf = original  # type: ignore[assignment]
+
     def test_cancel_queued_job(self) -> None:
         """排队中的任务取消后立即结束，不再进入转换。"""
         from core import Job
