@@ -388,6 +388,13 @@ class ConversionTest(unittest.TestCase):
         self.assertEqual(pages, 2)
         self.assertTrue(any("多帧" in item for item in job["report"]["warnings"]))
 
+    def test_wps_process_names_are_watched(self) -> None:
+        from lightconvert import _process_image_names
+
+        self.assertIn("wps.exe", _process_image_names("Word.Application"))
+        self.assertIn("et.exe", _process_image_names("Excel.Application"))
+        self.assertIn("wpp.exe", _process_image_names("PowerPoint.Application"))
+
     def test_console_decode_handles_gbk(self) -> None:
         from lightconvert import _decode_console
 

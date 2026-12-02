@@ -276,7 +276,11 @@ class FormatKitHandler(BaseHTTPRequestHandler):
         if saved is None:
             raise ValueError("没有收到引擎包文件")
         # 解压大包要几分钟：交给后台状态机，HTTP 线程立即返回
-        self.server.packs.start_import(saved, display)
+        try:
+            self.server.packs.start_import(saved, display)
+        except Exception:
+            saved.unlink(missing_ok=True)
+            raise
         self._json({
             "ok": True,
             "status": "installing",

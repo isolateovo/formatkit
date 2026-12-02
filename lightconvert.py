@@ -123,9 +123,11 @@ def _com_process_id(app) -> int | None:
 
 
 _COM_IMAGE_NAMES = (
-    (("Word", "KWPS"), ("WINWORD.EXE", "KWPS.EXE")),
-    (("Excel", "KET"), ("EXCEL.EXE", "KET.EXE")),
-    (("PowerPoint", "KWPP"), ("POWERPNT.EXE", "KWPP.EXE")),
+    # WPS 会注册 Word.Application 等 ProgID，实际进程是 wps.exe / et.exe / wpp.exe，
+    # 只认 WINWORD.EXE 会导致看门狗在装了 WPS 的机器上定位不到进程。
+    (("Word", "KWPS"), ("WINWORD.EXE", "wps.exe", "KWPS.EXE")),
+    (("Excel", "KET"), ("EXCEL.EXE", "et.exe", "KET.EXE")),
+    (("PowerPoint", "KWPP"), ("POWERPNT.EXE", "wpp.exe", "KWPP.EXE")),
 )
 
 
