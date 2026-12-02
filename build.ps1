@@ -11,6 +11,10 @@
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
+# GitHub Actions 控制台不是 UTF-8；子 Python 打印中文会直接 UnicodeEncodeError
+$env:PYTHONIOENCODING = "utf-8"
+$env:PYTHONUTF8 = "1"
+
 if (-not $Repo -and -not $AllowNoRepo) {
   throw "发布包必须带 -Repo <owner/repo>：config.json 里的 repo 为空时，一键安装引擎会直接失败。本地测试请显式加 -AllowNoRepo。"
 }
