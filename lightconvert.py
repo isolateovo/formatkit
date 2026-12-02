@@ -372,10 +372,7 @@ def html_to_pdf(source: Path, destination: Path,
                 story.draw(device)
                 writer.end_page()
                 if progress is not None:
-                    try:
-                        progress(pages)
-                    except Exception:
-                        pass
+                    progress(pages)
                 if not more:
                     break
         finally:

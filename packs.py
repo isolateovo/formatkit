@@ -116,7 +116,8 @@ def load_config() -> dict:
     path = config_file()
     if path.is_file():
         try:
-            loaded = json.loads(path.read_text(encoding="utf-8"))
+            # 兼容 PowerShell 写出的带 BOM JSON，否则 repo 会读成空
+            loaded = json.loads(path.read_text(encoding="utf-8-sig"))
             if isinstance(loaded, dict):
                 data.update(loaded)
         except (OSError, ValueError):
@@ -215,10 +216,17 @@ def _fetch_checksums(timeout: float = 20.0) -> dict[str, str]:
     return table
 
 
-def verify_archive(archive_path: Path, archive_name: str) -> tuple[bool, str]:
-    """返回 (是否可信, 说明)。找不到校验清单时放行但明确告知。"""
+def verify_archive(
+    archive_path: Path, archive_name: str, require_manifest: bool = False
+) -> tuple[bool, str]:
+    """返回 (是否可信, 说明)。
+
+    在线下载必须带校验清单；本地导入的包由用户自己负责，缺清单时放行并提示。
+    """
     expected = _fetch_checksums().get(archive_name)
     if not expected:
+        if require_manifest:
+            return False, "发布页缺少 SHA256SUMS-engines.txt，已拒绝安装（可改用离线导入）"
         return True, "发布页未提供校验清单，已跳过 SHA256 校验"
     actual = _sha256_file(archive_path)
     if actual != expected:
@@ -407,7 +415,7 @@ class PackManager:
                             self._progress(state, downloaded, total)
                 self._progress(state, downloaded, total or downloaded)
 
-            trusted, reason = verify_archive(target, spec.archive)
+            trusted, reason = verify_archive(target, spec.archive, require_manifest=True)
             if not trusted:
                 raise PackError(reason)
             checksum_note = reason

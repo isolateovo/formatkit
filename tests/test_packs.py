@@ -75,6 +75,20 @@ class PackInstallTest(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("SHA256", note)
 
+    def test_config_with_bom_is_read(self) -> None:
+        """PowerShell 5.1 写出的 config.json 带 BOM，不能因此把 repo 读空。"""
+        config = self.root / "FormatKit.config.json"
+        config.write_text('\ufeff{"repo": "isolateovo/formatkit"}', encoding="utf-8")
+        original = packs.config_file
+        packs.config_file = lambda: config  # type: ignore[assignment]
+        try:
+            self.assertEqual(
+                packs.download_base(),
+                "https://github.com/isolateovo/formatkit/releases/latest/download",
+            )
+        finally:
+            packs.config_file = original  # type: ignore[assignment]
+
     def test_background_import_finishes_and_cleans_up(self) -> None:
         import time
 

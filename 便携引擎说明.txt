@@ -18,7 +18,8 @@ engines 文件夹是增强引擎的安装位置。
 
 2. Pandoc（engines\Pandoc）
    用途：Markdown、DOCX、HTML 之间的语义转换。
-   许可：GPL-2.0-or-later；对应源码见 https://github.com/jgm/pandoc/releases
+   许可：GPL-2.0-or-later；完整的源码 tar.gz 与 Windows 二进制发布在同一页面：
+   https://github.com/jgm/pandoc/releases（按包内 pandoc.exe --version 对应版本下载）
 
 注意：
 - 请完整解压整个 FormatKit 文件夹，不要只移动 FormatKit.exe。

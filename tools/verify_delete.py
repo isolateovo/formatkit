@@ -1,7 +1,6 @@
 """验证移除记录接口：删除后列表里消失，产物文件保留。"""
 
 import json
-import pathlib
 import sys
 import time
 import urllib.request

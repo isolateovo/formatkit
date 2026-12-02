@@ -1,21 +1,34 @@
 ﻿param(
   [ValidateSet("full", "lite")][string]$Mode = "full",
   [string]$Repo = "",
-  [string]$Version = "0.2.0",
+  [string]$Version = "0.2.1",
   [string]$DistDir = "dist",
   [switch]$SkipPip,
-  [switch]$NoZip
+  [switch]$NoZip,
+  [switch]$AllowNoRepo
 )
 
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
+if (-not $Repo -and -not $AllowNoRepo) {
+  throw "发布包必须带 -Repo <owner/repo>：config.json 里的 repo 为空时，一键安装引擎会直接失败。本地测试请显式加 -AllowNoRepo。"
+}
+
+# 优先用 py launcher（本机常见），没有就退回 PATH 里的 python（CI 环境）
+$pyExe = "python"
+$pyPre = @()
+if (Get-Command py -ErrorAction SilentlyContinue) {
+  $pyExe = "py"
+  $pyPre = @("-3.12")
+}
+
 $releaseDir = Join-Path $PSScriptRoot "release"
 New-Item -ItemType Directory -Path $releaseDir -Force | Out-Null
 
 if (-not $SkipPip) {
-  py -3.12 -m pip install --disable-pip-version-check -r requirements.txt
-  py -3.12 -m pip install --disable-pip-version-check -r requirements-build.txt
+  & $pyExe @pyPre -m pip install --disable-pip-version-check -r requirements.txt
+  & $pyExe @pyPre -m pip install --disable-pip-version-check -r requirements-build.txt
 }
 
 if (Test-Path -LiteralPath (Join-Path $PSScriptRoot "build")) {
@@ -30,7 +43,7 @@ if (Test-Path -LiteralPath $workRoot) {
   Remove-Item -LiteralPath $workRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
 
-py -3.12 -m PyInstaller `
+& $pyExe @pyPre -m PyInstaller `
   --noconfirm `
   --clean `
   --windowed `
@@ -38,8 +51,9 @@ py -3.12 -m PyInstaller `
   --name FormatKit `
   --distpath $distRoot `
   --workpath $workRoot `
+  --specpath $workRoot `
   --icon "$PSScriptRoot\web\FormatKit.ico" `
-  --add-data "web;web" `
+  --add-data "$PSScriptRoot\web;web" `
   --hidden-import fitz `
   --hidden-import pymupdf `
   --hidden-import pymupdf4llm `
@@ -91,7 +105,8 @@ $config = [ordered]@{
   repo         = $Repo
   built_at     = (Get-Date).ToString("yyyy-MM-ddTHH:mm:ssK")
 } | ConvertTo-Json -Depth 4
-Set-Content -LiteralPath (Join-Path $package "FormatKit.config.json") -Value $config -Encoding UTF8
+$configPath = Join-Path $package "FormatKit.config.json"
+[System.IO.File]::WriteAllText($configPath, $config, (New-Object System.Text.UTF8Encoding($false)))
 
 $engineRoot = Join-Path $package "engines"
 New-Item -ItemType Directory -Path $engineRoot -Force | Out-Null
@@ -220,7 +235,7 @@ $sevenZip = "C:\Program Files\7-Zip\7z.exe"
 $pythonZip = Join-Path $PSScriptRoot "tools\make_zip.py"
 if (Test-Path -LiteralPath $pythonZip) {
   # 用 Python zipfile 打包：中文文件名会带 UTF-8 标记，资源管理器解压不乱码。
-  py -3.12 $pythonZip (Join-Path $distRoot "FormatKit") $zipPath
+  & $pyExe @pyPre $pythonZip (Join-Path $distRoot "FormatKit") $zipPath
   if ($LASTEXITCODE -ne 0) { throw "打包 zip 失败" }
 }
 elseif (Test-Path -LiteralPath $sevenZip) {

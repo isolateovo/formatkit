@@ -5,7 +5,6 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
 import threading
 import time
@@ -15,6 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, BinaryIO
 
+from errors import JobCancelled
 from engines import Engines
 import lightconvert
 
@@ -40,10 +40,6 @@ TARGETS = {
 }
 MAX_UPLOAD_BYTES = 200 * 1024 * 1024
 MAX_FILES_PER_JOB = 50
-
-
-class JobCancelled(RuntimeError):
-    """用户主动取消。与转换失败区分开，界面显示“已取消”。"""
 
 
 class Pdf2DocxProgress(logging.Handler):
@@ -107,6 +103,8 @@ class Pdf2DocxProgress(logging.Handler):
                     phase = self._phase.get(thread_id, "parse")
                 ratio = min(1.0, index / total)
                 callback(0.10 + 0.55 * ratio if phase == "parse" else 0.70 + 0.25 * ratio)
+        except JobCancelled:
+            raise
         except Exception:
             pass
 
@@ -128,12 +126,19 @@ LEVEL_LABELS = {
 }
 
 
+_RESERVED_NAMES = {"CON", "PRN", "AUX", "NUL"} | {
+    f"COM{i}" for i in range(1, 10)
+} | {f"LPT{i}" for i in range(1, 10)}
+
+
 def safe_filename(name: str, fallback: str = "file") -> str:
     name = Path(name).name
     name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name).strip(" .")
     if not name:
         name = fallback
     stem, suffix = Path(name).stem, Path(name).suffix
+    if stem.upper() in _RESERVED_NAMES or re.fullmatch(r"(COM|LPT)[1-9]", stem.upper()):
+        stem = "_" + stem
     if len(stem) > 120:
         stem = stem[:120]
     return f"{stem}{suffix}"
@@ -355,14 +360,9 @@ def _pdf_text(path: Path, markdown: bool = False) -> str:
 
 
 def _pdf2docx_options() -> dict:
-    """多进程解析能明显加快长文档，但 PyInstaller 打包后不要开启：
-    子进程重新拉起 exe 会变成递归启动。"""
-    if getattr(sys, "frozen", False):
-        return {}
-    cpu = os.cpu_count() or 2
-    if cpu < 4:
-        return {}
-    return {"multi_processing": True, "cpu_count": max(2, cpu // 2)}
+    """不启用 pdf2docx 的多进程：源码调试时 8 核 × 4 并发会拉起十几个重进程，
+    实测还会在 spawn 下重新执行入口。单进程稳定，50 页也在十几秒内。"""
+    return {}
 
 
 def _pymupdf():
@@ -639,6 +639,7 @@ class ConversionService:
         self._temp = tempfile.TemporaryDirectory(
             prefix="formatkit-",
             dir=str(work_parent) if work_parent else None,
+            ignore_cleanup_errors=True,
         )
         self.work_root = Path(self._temp.name)
         self.upload_dir = self.work_root / "uploads"
@@ -663,7 +664,11 @@ class ConversionService:
     def shutdown(self) -> None:
         self._executor.shutdown(wait=False, cancel_futures=True)
         self._inspect_pool.shutdown(wait=False, cancel_futures=True)
-        self._temp.cleanup()
+        try:
+            self._temp.cleanup()
+        except OSError:
+            # 运行中的转换仍占用临时文件时，交给系统临时目录回收
+            pass
 
     def add_upload_file(self, name: str, source: Path) -> Upload:
         """接收已落盘的临时文件，直接移进 uploads，避免再复制一遍。"""
@@ -1022,33 +1027,10 @@ class ConversionService:
         if len(upload_ids) > MAX_FILES_PER_JOB:
             raise ValueError(f"一次最多处理 {MAX_FILES_PER_JOB} 个文件")
 
+        # 预检放到工作线程里做：HTTP 提交立刻拿到 job_id，不会被大 PDF 卡住
         ids: list[str] = []
         for upload_id in upload_ids:
             upload = self._get_upload(upload_id)
-            preflight = self.preflight(upload_id, target)
-            if not preflight["can_convert"]:
-                with self._lock:
-                    job = Job(
-                        id=uuid.uuid4().hex,
-                        upload_id=upload.id,
-                        name=upload.name,
-                        source=upload.path,
-                        target=target,
-                        output_dir=self.output_dir,
-                        status="skipped",
-                        progress=100,
-                        report={
-                            "kept": [],
-                            "lost": [],
-                            "warnings": preflight["warnings"],
-                            "fidelity": preflight["fidelity"],
-                        },
-                        error="；".join(preflight["warnings"]) or "当前方向不可转换",
-                        finished_at=time.time(),
-                    )
-                    self.jobs[job.id] = job
-                    ids.append(job.id)
-                continue
             with self._lock:
                 job = Job(
                     id=uuid.uuid4().hex,
@@ -1057,13 +1039,7 @@ class ConversionService:
                     source=upload.path,
                     target=target,
                     output_dir=self.output_dir,
-                    engine=preflight["engine"],
-                    report={
-                        "kept": [],
-                        "lost": [],
-                        "warnings": list(preflight["warnings"]),
-                        "fidelity": preflight["fidelity"],
-                    },
+                    report={"kept": [], "lost": [], "warnings": [], "fidelity": None},
                 )
                 self.jobs[job.id] = job
                 ids.append(job.id)
@@ -1099,9 +1075,12 @@ class ConversionService:
     def delete_job(self, job_id: str, delete_output: bool = False) -> bool:
         """删除一条任务记录；默认保留已生成的产物文件。"""
         with self._lock:
-            job = self.jobs.pop(job_id, None)
-        if job is None:
-            return False
+            job = self.jobs.get(job_id)
+            if job is None:
+                return False
+            if job.status in {"queued", "running"}:
+                raise ValueError("任务还在进行中，请先取消再移除")
+            self.jobs.pop(job_id, None)
         if delete_output and job.output is not None:
             try:
                 job.output.unlink(missing_ok=True)
@@ -1124,24 +1103,29 @@ class ConversionService:
                 pass
 
     def _prune(self, keep: int = 200, upload_ttl_s: float = 6 * 3600) -> None:
-        """记录只留最近的，避免长时间运行把内存和临时目录撑爆。"""
+        """记录只保留最近的，避免长时间运行把内存和临时目录撑爆。"""
         finished = {"done", "failed", "skipped", "cancelled"}
+        victims: list[Job] = []
         with self._lock:
             excess = len(self.jobs) - keep
-            victims = []
             if excess > 0:
                 candidates = sorted(
                     (job for job in self.jobs.values() if job.status in finished),
                     key=lambda item: item.created_at,
                 )
                 victims = candidates[:excess]
-            for job in victims:
-                self.jobs.pop(job.id, None)
+                for job in victims:
+                    self.jobs.pop(job.id, None)
+            referenced = {job.upload_id for job in self.jobs.values()}
+            pruned_uploads = {job.upload_id for job in victims}
             stale_uploads = [
                 upload
                 for upload_id, upload in self.uploads.items()
-                if upload_id not in {job.upload_id for job in self.jobs.values()}
-                and time.time() - upload.created_at > upload_ttl_s
+                if upload_id not in referenced
+                and (
+                    upload_id in pruned_uploads
+                    or time.time() - upload.created_at > upload_ttl_s
+                )
             ]
             for upload in stale_uploads:
                 self.uploads.pop(upload.id, None)
@@ -1228,6 +1212,20 @@ class ConversionService:
             job.progress = 10
             job.started_at = time.time()
         try:
+            preflight = self.preflight(job.upload_id, job.target)
+            if not preflight["can_convert"]:
+                with self._lock:
+                    job.status = "skipped"
+                    job.progress = 100
+                    job.finished_at = time.time()
+                    job.error = "；".join(preflight["warnings"]) or "当前方向不可转换"
+                    job.report["warnings"] = list(preflight["warnings"])
+                    job.report["fidelity"] = preflight["fidelity"]
+                return
+            with self._lock:
+                job.engine = preflight["engine"]
+                job.report["warnings"] = list(preflight["warnings"])
+                job.report["fidelity"] = preflight["fidelity"]
             output = self._convert(job)
             if job.cancel_requested:
                 raise JobCancelled("用户取消")
@@ -1247,10 +1245,12 @@ class ConversionService:
                 job.report.setdefault("warnings", []).append(str(exc))
             self._release_reserved(job)
         except Exception as exc:
+            cancelled = job.cancel_requested
             with self._lock:
-                job.status = "failed"
+                job.status = "cancelled" if cancelled else "failed"
                 job.progress = 100
-                job.error = str(exc)
+                if not cancelled:
+                    job.error = str(exc)
                 job.report.setdefault("warnings", []).append(str(exc))
                 job.finished_at = time.time()
             self._release_reserved(job)
@@ -1429,10 +1429,12 @@ class ConversionService:
             self._raise_if_cancelled(job)
             destination = self._reserve(job, output_stem, ".docx")
             thread_id = threading.get_ident()
-            _PDF2DOCX_PROGRESS.bind(
-                thread_id,
-                lambda ratio: self._update_progress(job, 10 + ratio * 85),
-            )
+            def _report(ratio: float) -> None:
+                self._update_progress(job, 10 + ratio * 85)
+                if job.cancel_requested:
+                    raise JobCancelled("用户取消")
+
+            _PDF2DOCX_PROGRESS.bind(thread_id, _report)
             try:
                 with tempfile.TemporaryDirectory(dir=self.work_root) as temp_dir:
                     temporary = Path(temp_dir) / destination.name

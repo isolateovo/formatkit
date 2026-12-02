@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -367,6 +368,122 @@ class ConversionTest(unittest.TestCase):
         self.assertEqual(len(self.service.jobs), 2)
         self.assertEqual(sorted(self.service.jobs), ["old-4", "old-5"])
 
+    def test_delete_active_job_is_rejected(self) -> None:
+        from core import Job
+
+        job = Job(
+            id="running-1",
+            upload_id="u",
+            name="x.pdf",
+            source=self.pdf,
+            target="docx",
+            output_dir=self.outputs,
+            status="running",
+        )
+        self.service.jobs[job.id] = job
+        with self.assertRaises(ValueError):
+            self.service.delete_job(job.id)
+        self.assertIn(job.id, self.service.jobs)
+
+    def test_submit_returns_without_waiting_for_preflight(self) -> None:
+        import threading
+
+        import core as core_module
+
+        gate = threading.Event()
+        original = core_module.inspect_pdf
+
+        def slow_inspect(_path):
+            gate.wait(10)
+            return {
+                "pages": 1,
+                "characters": 100,
+                "textual": True,
+                "scanned": False,
+                "encrypted": False,
+            }
+
+        core_module.inspect_pdf = slow_inspect  # type: ignore[assignment]
+        try:
+            upload = self._upload(self.pdf)
+            started = time.time()
+            job_id = self.service.submit([upload.id], "txt")[0]
+            self.assertLess(time.time() - started, 0.5, "提交不应等待预检")
+            gate.set()
+            deadline = time.time() + 30
+            while time.time() < deadline:
+                job = self.service.get_job(job_id)
+                if job and job["status"] in {"done", "failed", "skipped"}:
+                    break
+                time.sleep(0.05)
+            self.assertIn(job["status"], {"done", "skipped"}, job)
+        finally:
+            gate.set()
+            core_module.inspect_pdf = original  # type: ignore[assignment]
+
+    def test_safe_filename_escapes_windows_device_names(self) -> None:
+        from core import safe_filename
+
+        self.assertEqual(safe_filename("CON.txt"), "_CON.txt")
+        self.assertEqual(safe_filename("NUL"), "_NUL")
+        self.assertEqual(safe_filename("com1.pdf"), "_com1.pdf")
+
+    def test_pdf2docx_progress_raises_on_cancel(self) -> None:
+        import logging
+
+        from core import Pdf2DocxProgress
+        from errors import JobCancelled
+
+        handler = Pdf2DocxProgress()
+        thread_id = threading.get_ident()
+
+        def callback(_ratio: float) -> None:
+            raise JobCancelled("用户取消")
+
+        handler.bind(thread_id, callback)
+        try:
+            record = logging.LogRecord(
+                "pdf2docx", logging.INFO, __file__, 1, "(1/10) Page 1", None, None
+            )
+            record.thread = thread_id
+            with self.assertRaises(JobCancelled):
+                handler.emit(record)
+        finally:
+            handler.unbind(thread_id)
+
+    def test_story_cancel_is_not_swallowed(self) -> None:
+        from errors import JobCancelled
+        from lightconvert import html_to_pdf
+
+        html = self.fixtures / "cancel.html"
+        html.write_text("<html><body><p>" + "取消测试。" * 200 + "</p></body></html>", encoding="utf-8")
+        destination = self.outputs / "cancel.pdf"
+
+        def progress(_pages: int) -> None:
+            raise JobCancelled("用户取消")
+
+        with self.assertRaises(JobCancelled):
+            html_to_pdf(html, destination, progress=progress)
+
+    def test_prune_releases_uploads_of_dropped_jobs(self) -> None:
+        from core import Job
+
+        upload = self._upload(self.markdown)
+        path = self.service.uploads[upload.id].path
+        job = Job(
+            id="prune-1",
+            upload_id=upload.id,
+            name="x.md",
+            source=path,
+            target="html",
+            output_dir=self.outputs,
+            status="done",
+        )
+        self.service.jobs[job.id] = job
+        self.service._prune(keep=0)
+        self.assertNotIn(job.id, self.service.jobs)
+        self.assertFalse(path.exists())
+
     def test_cancel_queued_job(self) -> None:
         """排队中的任务取消后立即结束，不再进入转换。"""
         from core import Job
@@ -398,7 +515,17 @@ class ConversionTest(unittest.TestCase):
                 break
             time.sleep(0.1)
         self.assertEqual(job["status"], "failed", job)
-        leftovers = [p for p in self.outputs.iterdir() if p.name.startswith("broken") and p.stat().st_size == 0]
+        # Pandoc 子进程退出后 Windows 可能延迟释放句柄，轮询而不是立刻断言
+        deadline = time.time() + 2
+        leftovers = []
+        while time.time() < deadline:
+            leftovers = [
+                p for p in self.outputs.iterdir()
+                if p.name.startswith("broken") and p.stat().st_size == 0
+            ]
+            if not leftovers:
+                break
+            time.sleep(0.1)
         self.assertEqual(leftovers, [])
 
 

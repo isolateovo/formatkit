@@ -126,7 +126,9 @@ class FormatKitHandler(BaseHTTPRequestHandler):
         if parsed.path.startswith("/api/download/"):
             query = parse_qs(parsed.query)
             supplied = query.get("token", [""])[0]
-            if not hmac.compare_digest(supplied, self.server.token):
+            if not hmac.compare_digest(
+            supplied.encode("utf-8", "replace"), self.server.token.encode("utf-8")
+        ):
                 self._json({"error": "下载令牌无效"}, HTTPStatus.UNAUTHORIZED)
                 return
             job_id = unquote(parsed.path.rsplit("/", 1)[-1])
@@ -317,7 +319,9 @@ class FormatKitHandler(BaseHTTPRequestHandler):
         if host_name not in {"127.0.0.1", "localhost", "::1"}:
             return False
         supplied = self.headers.get("X-FormatKit-Token", "")
-        return hmac.compare_digest(supplied, self.server.token)
+        return hmac.compare_digest(
+            supplied.encode("utf-8", "replace"), self.server.token.encode("utf-8")
+        )
 
     def _read_json(self) -> dict:
         try:
