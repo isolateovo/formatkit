@@ -75,6 +75,24 @@ class PackInstallTest(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("SHA256", note)
 
+    def test_background_import_finishes_and_cleans_up(self) -> None:
+        import time
+
+        archive = self._make_zip({"Pandoc/pandoc.exe": b"MZ fake"})
+        manager = packs.PackManager()
+        manager.start_import(archive, "engines-pandoc-win64.zip")
+        state = None
+        deadline = time.time() + 15
+        while time.time() < deadline:
+            state = manager.state("__import__")
+            if state and state.status in {"done", "failed"}:
+                break
+            time.sleep(0.05)
+        self.assertIsNotNone(state)
+        self.assertEqual(state.status, "done", state.error)
+        self.assertTrue((self.root / "engines" / "Pandoc" / "pandoc.exe").is_file())
+        self.assertFalse(archive.exists(), "导入完成后临时包应被删除")
+
 
 if __name__ == "__main__":
     unittest.main()

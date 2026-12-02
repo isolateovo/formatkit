@@ -444,3 +444,46 @@ class PackManager:
             except Exception:
                 pass
         return result
+
+    def start_import(self, archive_path: Path, display_name: str = "") -> dict:
+        """后台导入本地 zip：大包解压要几分钟，不能占住 HTTP 线程。"""
+        with self._lock:
+            existing = self._states.get("__import__")
+            if existing and existing.status in {"downloading", "installing"}:
+                raise PackError("已有引擎包正在安装，请稍候再看进度")
+            state = DownloadState(
+                pack_id="__import__",
+                status="installing",
+                message=f"正在导入 {display_name or '引擎包'}…",
+            )
+            self._states["__import__"] = state
+        thread = threading.Thread(
+            target=self._import_worker, args=(archive_path, state), name="pack-import", daemon=True
+        )
+        thread.start()
+        return {"ok": True}
+
+    def _import_worker(self, archive_path: Path, state: DownloadState) -> None:
+        try:
+            result = install_archive(archive_path)
+            installed_ids = {item["id"] for item in result["installed"]}
+            state.status = "done"
+            state.message = "导入完成：" + "、".join(sorted(installed_ids))
+            self._set(state)
+            for pack_id in installed_ids:
+                with self._lock:
+                    self._states[pack_id] = DownloadState(
+                        pack_id=pack_id, status="done", message="已从本地压缩包导入"
+                    )
+        except Exception as exc:  # noqa: BLE001 - 状态回显给界面
+            state.status = "failed"
+            state.error = str(exc)
+            state.message = "导入失败"
+            self._set(state)
+        finally:
+            archive_path.unlink(missing_ok=True)
+            if self.on_change:
+                try:
+                    self.on_change()
+                except Exception:
+                    pass

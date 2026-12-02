@@ -211,9 +211,16 @@ function startPackPolling() {
   state.packPolling = window.setInterval(async () => {
     try {
       const result = await api("/api/packs/progress");
-      renderPacks(result.jobs || {});
+      const jobs = result.jobs || {};
+      renderPacks(jobs);
       if (result.engines) renderEngines(result.engines);
-      const active = Object.values(result.jobs || {}).some((job) =>
+      const importJob = jobs["__import__"];
+      if (importJob) {
+        elements.packsStatus.textContent = importJob.status === "failed"
+          ? `导入失败：${importJob.error || ""}`
+          : importJob.message || "";
+      }
+      const active = Object.values(jobs).some((job) =>
         ["downloading", "installing"].includes(job.status));
       if (!active) {
         window.clearInterval(state.packPolling);
@@ -223,6 +230,9 @@ function startPackPolling() {
           state.files.forEach((file) => { file.checking = true; });
           renderFiles();
           await refreshPreflight();
+        }
+        if (importJob && importJob.status === "done") {
+          showToast("引擎包导入完成，能力已生效");
         }
       }
     } catch (error) {
@@ -246,20 +256,13 @@ async function refreshStatus() {
 
 async function importPack(file) {
   if (!file) return;
-  elements.packsStatus.textContent = "正在导入本地引擎包…";
+  elements.packsStatus.textContent = "正在上传引擎包…";
   const form = new FormData();
   form.append("archive", file, file.name);
   try {
     const result = await api("/api/packs/import", { method: "POST", body: form });
-    renderEngines(result.engines);
-    await refreshStatus();
-    elements.packsStatus.textContent = "导入完成，能力已生效。";
-    showToast("引擎包导入完成");
-    if (state.files.length) {
-      state.files.forEach((item) => { item.checking = true; });
-      renderFiles();
-      await refreshPreflight();
-    }
+    elements.packsStatus.textContent = result.message || "已在后台导入，请稍候…";
+    startPackPolling();
   } catch (error) {
     elements.packsStatus.textContent = error.message;
   } finally {
@@ -480,6 +483,7 @@ function jobStatus(job) {
     done: "已完成",
     failed: "转换失败",
     skipped: "已跳过",
+    cancelled: "已取消",
   }[job.status] || job.status;
 }
 
@@ -533,12 +537,28 @@ function renderJobs() {
           ${job.error ? `<div class="job-error">${escapeHtml(job.error)}</div>` : ""}
         </div>
         <div class="job-actions">
+          ${active ? `<button class="mini-button" type="button" data-cancel="${escapeHtml(job.id)}">取消</button>` : ""}
           ${report}
           ${download}
         </div>
       </div>
     `;
   }).join("");
+}
+
+async function cancelJob(jobId) {
+  try {
+    const result = await api("/api/jobs/cancel", {
+      method: "POST",
+      body: JSON.stringify({ id: jobId }),
+    });
+    showToast(result.status === "cancelled" ? "已取消" : "正在停止当前任务…");
+    const jobs = await api("/api/jobs");
+    state.jobs = jobs.jobs || [];
+    renderJobs();
+  } catch (error) {
+    showToast(error.message, true);
+  }
 }
 
 function showReport(jobId) {
@@ -624,6 +644,11 @@ elements.startButton.addEventListener("click", startConversion);
 elements.openOutput.addEventListener("click", openOutput);
 elements.shortcutButton.addEventListener("click", createShortcut);
 elements.jobList.addEventListener("click", (event) => {
+  const cancel = event.target.closest("button[data-cancel]");
+  if (cancel) {
+    cancelJob(cancel.dataset.cancel);
+    return;
+  }
   const button = event.target.closest("button[data-report]");
   if (button) showReport(button.dataset.report);
 });

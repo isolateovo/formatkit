@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import argparse
-import cgi
 import hmac
 import json
 import mimetypes
@@ -10,7 +9,6 @@ import re
 import secrets
 import subprocess
 import sys
-import tempfile
 import threading
 import webbrowser
 from http import HTTPStatus
@@ -20,6 +18,7 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from core import ConversionService, MAX_FILES_PER_JOB, TARGETS
 from engines import app_web_dir, bundle_root
+from multipart import MultipartError, iter_parts
 from packs import (
     PACKS,
     PackError,
@@ -155,6 +154,11 @@ class FormatKitHandler(BaseHTTPRequestHandler):
                 )
                 self._json(result)
                 return
+            if parsed.path == "/api/jobs/cancel":
+                body = self._read_json()
+                result = self.server.service.cancel_job(str(body.get("id", "")))
+                self._json(result)
+                return
             if parsed.path == "/api/jobs":
                 body = self._read_json()
                 upload_ids = body.get("file_ids", [])
@@ -229,43 +233,27 @@ class FormatKitHandler(BaseHTTPRequestHandler):
             raise ValueError("上传长度无效") from exc
         if length <= 0 or length > 1500 * 1024 * 1024:
             raise ValueError("引擎包为空或超过 1.5 GB")
-        environment = {
-            "REQUEST_METHOD": "POST",
-            "CONTENT_TYPE": self.headers.get("Content-Type", ""),
-            "CONTENT_LENGTH": str(length),
-        }
-        form = cgi.FieldStorage(
-            fp=self.rfile,
-            headers=self.headers,
-            environ=environment,
-            keep_blank_values=True,
-        )
-        fields = form["archive"] if "archive" in form else form["files"] if "files" in form else []
-        if not isinstance(fields, list):
-            fields = [fields]
         saved: Path | None = None
-        for field in fields:
-            if not getattr(field, "file", None) or not field.filename:
-                continue
-            handle = tempfile.NamedTemporaryFile(
-                prefix="formatkit-pack-", suffix=".zip", delete=False
-            )
-            saved = Path(handle.name)
-            with handle:
-                while chunk := field.file.read(1024 * 1024):
-                    handle.write(chunk)
-            break
-        if not saved:
-            raise ValueError("没有收到引擎包文件")
+        display = ""
         try:
-            result = self.server.packs.import_archive(saved)
-        finally:
-            saved.unlink(missing_ok=True)
-        self.server.service.refresh_engines()
+            for part in iter_parts(
+                self.rfile, self.headers.get("Content-Type", ""), length
+            ):
+                if not part.filename or part.path is None:
+                    continue
+                saved = part.path
+                display = part.filename
+                break
+        except MultipartError as exc:
+            raise ValueError(f"引擎包解析失败：{exc}") from exc
+        if saved is None:
+            raise ValueError("没有收到引擎包文件")
+        # 解压大包要几分钟：交给后台状态机，HTTP 线程立即返回
+        self.server.packs.start_import(saved, display)
         self._json({
             "ok": True,
-            "installed": result["installed"],
-            "engines": self.server.service.engines.statuses(),
+            "status": "installing",
+            "message": "已在后台导入，进度显示在增强引擎面板",
         })
 
     def _create_shortcut(self) -> None:
@@ -342,26 +330,20 @@ class FormatKitHandler(BaseHTTPRequestHandler):
             raise ValueError("上传长度无效") from exc
         if length <= 0 or length > MAX_REQUEST_BYTES:
             raise ValueError("上传为空或超过 500 MB")
-        environment = {
-            "REQUEST_METHOD": "POST",
-            "CONTENT_TYPE": self.headers.get("Content-Type", ""),
-            "CONTENT_LENGTH": str(length),
-        }
-        form = cgi.FieldStorage(
-            fp=self.rfile,
-            headers=self.headers,
-            environ=environment,
-            keep_blank_values=True,
-        )
-        fields = form["files"] if "files" in form else []
-        if not isinstance(fields, list):
-            fields = [fields]
         uploaded = []
-        for field in fields:
-            if not getattr(field, "file", None) or not field.filename:
-                continue
-            item = self.server.service.add_upload(field.filename, field.file)
-            uploaded.append(item.as_dict())
+        try:
+            for part in iter_parts(
+                self.rfile, self.headers.get("Content-Type", ""), length
+            ):
+                if not part.filename or part.path is None:
+                    continue
+                try:
+                    item = self.server.service.add_upload_file(part.filename, part.path)
+                finally:
+                    part.path.unlink(missing_ok=True)
+                uploaded.append(item.as_dict())
+        except MultipartError as exc:
+            raise ValueError(f"上传解析失败：{exc}") from exc
         if not uploaded:
             raise ValueError("没有收到文件")
         self._json({"files": uploaded})

@@ -287,6 +287,24 @@ class ConversionTest(unittest.TestCase):
             first.unlink(missing_ok=True)
             second.unlink(missing_ok=True)
 
+    def test_cancel_queued_job(self) -> None:
+        """排队中的任务取消后立即结束，不再进入转换。"""
+        from core import Job
+
+        job = Job(
+            id="cancel-me",
+            upload_id="u",
+            name="x.pdf",
+            source=self.pdf,
+            target="txt",
+            output_dir=self.outputs,
+            status="queued",
+        )
+        self.service.jobs[job.id] = job
+        result = self.service.cancel_job(job.id)
+        self.assertEqual(result["status"], "cancelled")
+        self.assertEqual(job.status, "cancelled")
+
     def test_failed_conversion_releases_reserved_name(self) -> None:
         """转换失败不能留下 0 字节文件占着干净名字。"""
         broken = self.fixtures / "broken.docx"

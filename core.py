@@ -41,6 +41,10 @@ MAX_UPLOAD_BYTES = 200 * 1024 * 1024
 MAX_FILES_PER_JOB = 50
 
 
+class JobCancelled(RuntimeError):
+    """用户主动取消。与转换失败区分开，界面显示“已取消”。"""
+
+
 def worker_count() -> int:
     """转换并发度：转换大多在子进程里跑，留一半核给界面与系统。"""
     cpu = os.cpu_count() or 4
@@ -144,7 +148,8 @@ def _kill_tree(pid: int) -> None:
         pass
 
 
-def _run_command(command: list[str], timeout: int = 240, cwd: Path | None = None) -> str:
+def _run_command(command: list[str], timeout: int = 240, cwd: Path | None = None,
+                     cancel=None) -> str:
     process = subprocess.Popen(
         command,
         cwd=str(cwd) if cwd else None,
@@ -155,23 +160,37 @@ def _run_command(command: list[str], timeout: int = 240, cwd: Path | None = None
         errors="replace",
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
-    try:
-        stdout, stderr = process.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        _kill_tree(process.pid)
+    deadline = time.monotonic() + timeout
+    while True:
         try:
-            process.kill()
-        except Exception:
-            pass
-        # 收尸：不 drain 会留下僵尸句柄，长会话里累积
-        try:
-            process.communicate(timeout=5)
-        except Exception:
-            pass
-        raise RuntimeError(
-            f"转换超过 {timeout} 秒仍未完成，已终止子进程。"
-            "文件过大或版面过于复杂时可以只转换前几页，或改用其它目标格式。"
-        )
+            stdout, stderr = process.communicate(timeout=0.3)
+            break
+        except subprocess.TimeoutExpired:
+            if cancel is not None and cancel():
+                _kill_tree(process.pid)
+                try:
+                    process.kill()
+                except Exception:
+                    pass
+                try:
+                    process.communicate(timeout=5)
+                except Exception:
+                    pass
+                raise JobCancelled("用户取消，已终止子进程")
+            if time.monotonic() >= deadline:
+                _kill_tree(process.pid)
+                try:
+                    process.kill()
+                except Exception:
+                    pass
+                try:
+                    process.communicate(timeout=5)
+                except Exception:
+                    pass
+                raise RuntimeError(
+                    f"转换超过 {timeout} 秒仍未完成，已终止子进程。"
+                    "文件过大或版面过于复杂时可以只转换前几页，或改用其它目标格式。"
+                )
     output = ((stdout or "") + "\n" + (stderr or "")).strip()
     if process.returncode != 0:
         raise RuntimeError(output[-1200:] or f"命令退出码 {process.returncode}")
@@ -410,7 +429,7 @@ def _copy_image_to_pdf(source: Path, destination: Path) -> None:
         rgb.save(destination, "PDF", resolution=150.0)
 
 
-def _convert_with_soffice(source: Path, destination: Path, engines: Engines) -> None:
+def _convert_with_soffice(source: Path, destination: Path, engines: Engines, cancel=None) -> None:
     if not engines.soffice:
         raise RuntimeError("缺少 LibreOffice")
     with tempfile.TemporaryDirectory(prefix="soffice-") as temp_dir:
@@ -432,7 +451,7 @@ def _convert_with_soffice(source: Path, destination: Path, engines: Engines) -> 
             str(output),
             str(source),
         ]
-        _run_command(command, timeout=_scaled_timeout(source))
+        _run_command(command, timeout=_scaled_timeout(source), cancel=cancel)
         candidates = sorted(
             output.glob("*.pdf"),
             key=lambda item: item.stat().st_mtime,
@@ -449,6 +468,7 @@ def _pandoc_convert(
     source_format: str,
     target_format: str,
     engines: Engines,
+    cancel=None,
 ) -> None:
     if not engines.pandoc:
         raise RuntimeError("缺少 Pandoc")
@@ -467,7 +487,7 @@ def _pandoc_convert(
     if source_format == "docx" and target_format == "gfm":
         media = destination.parent / f"{destination.stem}_media"
         command.extend([f"--extract-media={media}"])
-    _run_command(command, timeout=_scaled_timeout(source, base=60, per_mb=2, cap=300))
+    _run_command(command, timeout=_scaled_timeout(source, base=60, per_mb=2, cap=300), cancel=cancel)
     if not destination.is_file():
         raise RuntimeError("Pandoc 未生成目标文件")
 
@@ -501,6 +521,7 @@ class Job:
     engine: str = ""
     output: Path | None = None
     reserved: Path | None = None
+    cancel_requested: bool = False
     report: dict = field(default_factory=dict)
     error: str = ""
     created_at: float = field(default_factory=time.time)
@@ -566,6 +587,31 @@ class ConversionService:
     def shutdown(self) -> None:
         self._executor.shutdown(wait=False, cancel_futures=True)
         self._temp.cleanup()
+
+    def add_upload_file(self, name: str, source: Path) -> Upload:
+        """接收已落盘的临时文件，直接移进 uploads，避免再复制一遍。"""
+        original = safe_filename(name)
+        extension = Path(original).suffix.lower()
+        if extension not in SUPPORTED_EXTS:
+            raise ValueError(f"暂不支持 {extension or '无扩展名'} 文件")
+        try:
+            size = source.stat().st_size
+        except OSError as exc:
+            raise ValueError("上传文件已丢失，请重试") from exc
+        if size == 0:
+            raise ValueError("不能上传空文件")
+        if size > MAX_UPLOAD_BYTES:
+            raise ValueError("单个文件不能超过 200 MB")
+        upload_id = uuid.uuid4().hex
+        target = self.upload_dir / f"{upload_id}{extension}"
+        try:
+            os.replace(source, target)
+        except OSError:
+            shutil.move(str(source), str(target))
+        item = Upload(upload_id, original, target, size)
+        with self._lock:
+            self.uploads[upload_id] = item
+        return item
 
     def add_upload(self, name: str, stream: BinaryIO) -> Upload:
         original = safe_filename(name)
@@ -939,6 +985,22 @@ class ConversionService:
             self._executor.submit(self._run_job, job)
         return ids
 
+    def cancel_job(self, job_id: str) -> dict:
+        """取消排队中或运行中的任务；运行中的任务会在下一个检查点停下。"""
+        with self._lock:
+            job = self.jobs.get(job_id)
+            if job is None:
+                raise ValueError("任务不存在")
+            if job.status in {"done", "failed", "skipped", "cancelled"}:
+                return {"ok": True, "status": job.status}
+            job.cancel_requested = True
+            if job.status == "queued":
+                job.status = "cancelled"
+                job.progress = 100
+                job.finished_at = time.time()
+                return {"ok": True, "status": "cancelled"}
+            return {"ok": True, "status": "cancelling"}
+
     def get_job(self, job_id: str) -> dict | None:
         with self._lock:
             job = self.jobs.get(job_id)
@@ -975,11 +1037,18 @@ class ConversionService:
 
     def _run_job(self, job: Job) -> None:
         with self._lock:
+            if job.cancel_requested:
+                job.status = "cancelled"
+                job.progress = 100
+                job.finished_at = time.time()
+                return
             job.status = "running"
             job.progress = 10
             job.started_at = time.time()
         try:
             output = self._convert(job)
+            if job.cancel_requested:
+                raise JobCancelled("用户取消")
             if not output.is_file() or output.stat().st_size == 0:
                 raise RuntimeError("转换没有生成有效文件（产物为空）")
             with self._lock:
@@ -988,6 +1057,13 @@ class ConversionService:
                 job.progress = 100
                 job.finished_at = time.time()
                 job.report["warnings"].append("转换完成。请打开产物检查表格、公式和页眉页脚。")
+        except JobCancelled as exc:
+            with self._lock:
+                job.status = "cancelled"
+                job.progress = 100
+                job.finished_at = time.time()
+                job.report.setdefault("warnings", []).append(str(exc))
+            self._release_reserved(job)
         except Exception as exc:
             with self._lock:
                 job.status = "failed"
@@ -995,19 +1071,28 @@ class ConversionService:
                 job.error = str(exc)
                 job.report.setdefault("warnings", []).append(str(exc))
                 job.finished_at = time.time()
-                reserved = job.reserved
-            # 失败时释放占位/半成品，别让 0 字节文件占着干净的产物名
-            if reserved is not None:
-                try:
-                    reserved.unlink(missing_ok=True)
-                except OSError:
-                    pass
+            self._release_reserved(job)
+
+    def _release_reserved(self, job: Job) -> None:
+        with self._lock:
+            reserved = job.reserved
+        if reserved is None:
+            return
+        try:
+            reserved.unlink(missing_ok=True)
+        except OSError:
+            pass
 
     def _reserve(self, job: Job, stem: str, suffix: str) -> Path:
         path = unique_path(job.output_dir, stem, suffix)
         with self._lock:
             job.reserved = path
         return path
+
+    @staticmethod
+    def _raise_if_cancelled(job: Job) -> None:
+        if job.cancel_requested:
+            raise JobCancelled("用户取消")
 
     @staticmethod
     def _cleanup_stale_temp(max_age_s: float = 3 * 24 * 3600) -> None:
@@ -1031,8 +1116,10 @@ class ConversionService:
             pass
 
     def _story_progress(self, job: Job):
-        """排版页数 → 任务进度，替代 30→100 的假进度。"""
+        """排版页数 → 任务进度，替代 30→100 的假进度；取消时在页边界立刻中断。"""
         def report(pages: int) -> None:
+            if job.cancel_requested:
+                raise JobCancelled("用户取消")
             with self._lock:
                 job.progress = min(95, 45 + pages)
         return report
@@ -1041,6 +1128,7 @@ class ConversionService:
         source_ext = job.source.suffix.lower()
         extension = TARGETS[job.target]
         output_stem = Path(safe_filename(job.name)).stem or job.source.stem
+        self._raise_if_cancelled(job)
         with self._lock:
             job.progress = 30
 
@@ -1060,7 +1148,7 @@ class ConversionService:
                         converted = False
             if not converted:
                 if self.engines.soffice:
-                    _convert_with_soffice(job.source, destination, self.engines)
+                    _convert_with_soffice(job.source, destination, self.engines, cancel=lambda: job.cancel_requested)
                     engine_used = "LibreOffice"
                 elif source_ext == ".docx" and getattr(self.engines, "mammoth", False):
                     lightconvert.docx_to_pdf_fallback(job.source, destination, progress=self._story_progress(job), warnings=job.report.setdefault("warnings", []))
@@ -1150,6 +1238,7 @@ class ConversionService:
         if source_ext == ".pdf" and job.target == "docx":
             from pdf2docx import Converter
 
+            self._raise_if_cancelled(job)
             destination = self._reserve(job, output_stem, ".docx")
             with tempfile.TemporaryDirectory(dir=self.work_root) as temp_dir:
                 temporary = Path(temp_dir) / destination.name
@@ -1161,6 +1250,7 @@ class ConversionService:
                 if not temporary.is_file():
                     raise RuntimeError("PDF→Word 未生成产物")
                 shutil.copy2(temporary, destination)
+            self._raise_if_cancelled(job)
             with self._lock:
                 job.report["kept"] = ["可见文字", "基础段落", "图片和部分表格"]
                 job.report["lost"] = ["原始 Word 结构（PDF 中不存在）", "复杂公式与分栏位置的准确性"]
@@ -1185,7 +1275,7 @@ class ConversionService:
         if key in semantic and self.engines.pandoc and source_ext != ".txt":
             source_format, target_format = semantic[key]
             destination = self._reserve(job, output_stem, extension)
-            _pandoc_convert(job.source, destination, source_format, target_format, self.engines)
+            _pandoc_convert(job.source, destination, source_format, target_format, self.engines, cancel=lambda: job.cancel_requested)
             with self._lock:
                 job.report["kept"] = ["标题层级", "段落", "列表", "链接", "表格和图片的语义结构"]
                 job.report["lost"] = ["复杂分栏、文本框和精确定位的还原一致性"]

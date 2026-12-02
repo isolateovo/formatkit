@@ -1,0 +1,66 @@
+from __future__ import annotations
+
+import io
+import unittest
+
+from multipart import MultipartError, iter_parts
+
+
+def build_body(parts, boundary="----fkboundary"):
+    chunks = []
+    for headers, payload in parts:
+        chunks.append(f"--{boundary}\r\n".encode())
+        for key, value in headers.items():
+            chunks.append(f"{key}: {value}\r\n".encode())
+        chunks.append(b"\r\n")
+        chunks.append(payload)
+        chunks.append(b"\r\n")
+    chunks.append(f"--{boundary}--\r\n".encode())
+    return b"".join(chunks), f"multipart/form-data; boundary={boundary}"
+
+
+class MultipartTests(unittest.TestCase):
+    def test_file_part_is_streamed_to_temp(self) -> None:
+        body, content_type = build_body([
+            (
+                {"Content-Disposition": 'form-data; name="files"; filename="测试 文档.md"'},
+                "第一行\n第二行\n".encode("utf-8"),
+            )
+        ])
+        parts = list(iter_parts(io.BytesIO(body), content_type, len(body)))
+        self.assertEqual(len(parts), 1)
+        part = parts[0]
+        try:
+            self.assertEqual(part.name, "files")
+            self.assertIn("测试 文档", part.filename)
+            self.assertEqual(part.path.read_bytes(), "第一行\n第二行\n".encode("utf-8"))
+        finally:
+            part.path.unlink(missing_ok=True)
+
+    def test_field_part_stays_in_memory(self) -> None:
+        body, content_type = build_body([
+            ({"Content-Disposition": 'form-data; name="target"'}, b"pdf")
+        ])
+        parts = list(iter_parts(io.BytesIO(body), content_type, len(body)))
+        self.assertEqual(parts[0].data, b"pdf")
+        self.assertIsNone(parts[0].path)
+
+    def test_two_files_in_one_body(self) -> None:
+        body, content_type = build_body([
+            ({"Content-Disposition": 'form-data; name="files"; filename="a.txt"'}, b"AAA"),
+            ({"Content-Disposition": 'form-data; name="files"; filename="b.txt"'}, b"BBB"),
+        ])
+        parts = list(iter_parts(io.BytesIO(body), content_type, len(body)))
+        try:
+            self.assertEqual([p.path.read_bytes() for p in parts], [b"AAA", b"BBB"])
+        finally:
+            for part in parts:
+                part.path.unlink(missing_ok=True)
+
+    def test_missing_boundary_is_rejected(self) -> None:
+        with self.assertRaises(MultipartError):
+            list(iter_parts(io.BytesIO(b"x"), "multipart/form-data", 1))
+
+
+if __name__ == "__main__":
+    unittest.main()
