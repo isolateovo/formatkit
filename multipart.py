@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import os
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -107,94 +106,111 @@ def iter_parts(
         if is_file:
             part_file.write(data)
         else:
-            if len(field_buffer) + len(data) <= MAX_FIELD_BYTES:
-                field_buffer.extend(data)
+            if len(field_buffer) + len(data) > MAX_FIELD_BYTES:
+                raise MultipartError(f"表单字段 {name or 'unknown'} 超过 1 MB")
+            field_buffer.extend(data)
 
-    while remaining > 0 and state != "done":
-        chunk = stream.read(min(CHUNK, remaining))
-        if not chunk:
-            break
-        remaining -= len(chunk)
-        buffer += chunk
+    try:
+        while remaining > 0 and state != "done":
+            chunk = stream.read(min(CHUNK, remaining))
+            if not chunk:
+                break
+            remaining -= len(chunk)
+            buffer += chunk
 
-        while True:
-            if state == "preamble":
-                index = buffer.find(delimiter)
-                if index < 0:
-                    buffer = buffer[-keep:]
-                    break
-                buffer = buffer[index + len(delimiter):]
-                state = "after-delimiter"
-                continue
+            while True:
+                if state == "preamble":
+                    index = buffer.find(delimiter)
+                    if index < 0:
+                        buffer = buffer[-keep:]
+                        break
+                    buffer = buffer[index + len(delimiter):]
+                    state = "after-delimiter"
+                    continue
 
-            if state == "after-delimiter":
-                if buffer.startswith(b"--"):
-                    state = "done"
-                    break
-                if buffer.startswith(b"\r\n"):
+                if state == "after-delimiter":
+                    if buffer.startswith(b"--"):
+                        state = "done"
+                        break
+                    if buffer.startswith(b"\r\n"):
+                        buffer = buffer[2:]
+                        state = "headers"
+                        continue
+                    if len(buffer) < 2:
+                        break
                     buffer = buffer[2:]
                     state = "headers"
                     continue
-                if len(buffer) < 2:
-                    break
-                buffer = buffer[2:]
-                state = "headers"
-                continue
 
-            if state == "headers":
-                index = buffer.find(b"\r\n\r\n")
-                if index < 0:
-                    if len(buffer) > MAX_HEADER_BYTES:
-                        raise MultipartError("分段头过大")
-                    break
-                header_block = buffer[:index]
-                buffer = buffer[index + 4:]
-                headers = _headers(header_block)
-                name, filename = _disposition(headers)
-                part_size = 0
-                field_buffer = bytearray()
-                part_file = None
-                part_path = None
-                if filename:
-                    handle = tempfile.NamedTemporaryFile(
-                        prefix="fk-part-", suffix=".upload", dir=temp_dir, delete=False
-                    )
-                    part_path = Path(handle.name)
-                    part_file = handle
-                state = "body"
-                continue
-
-            if state == "body":
-                index = buffer.find(delimiter)
-                if index < 0:
-                    keepable = max(0, len(buffer) - keep)
-                    if keepable:
-                        flush(buffer[:keepable], part_file is not None)
-                        buffer = buffer[keepable:]
-                    break
-                data = buffer[:index]
-                if data.endswith(b"\r\n"):
-                    data = data[:-2]
-                flush(data, part_file is not None)
-                if part_file is not None:
-                    part_file.close()
+                if state == "headers":
+                    index = buffer.find(b"\r\n\r\n")
+                    if index < 0:
+                        if len(buffer) > MAX_HEADER_BYTES:
+                            raise MultipartError("分段头过大")
+                        break
+                    header_block = buffer[:index]
+                    buffer = buffer[index + 4:]
+                    headers = _headers(header_block)
+                    name, filename = _disposition(headers)
+                    part_size = 0
+                    field_buffer = bytearray()
                     part_file = None
-                yield Part(
-                    name=name,
-                    filename=filename,
-                    path=part_path,
-                    data=bytes(field_buffer),
-                    size=part_size,
-                )
-                buffer = buffer[index + len(delimiter):]
-                state = "after-delimiter"
-                continue
+                    part_path = None
+                    if filename:
+                        handle = tempfile.NamedTemporaryFile(
+                            prefix="fk-part-", suffix=".upload", dir=temp_dir, delete=False
+                        )
+                        part_path = Path(handle.name)
+                        part_file = handle
+                    state = "body"
+                    continue
 
-            break
+                if state == "body":
+                    index = buffer.find(delimiter)
+                    if index < 0:
+                        keepable = max(0, len(buffer) - keep)
+                        if keepable:
+                            flush(buffer[:keepable], part_file is not None)
+                            buffer = buffer[keepable:]
+                        break
+                    data = buffer[:index]
+                    if data.endswith(b"\r\n"):
+                        data = data[:-2]
+                    flush(data, part_file is not None)
+                    if part_file is not None:
+                        part_file.close()
+                        part_file = None
+                    yielded_path = part_path
+                    yielded_size = part_size
+                    yielded_field = bytes(field_buffer)
+                    # 所有权转移给调用方；生成器被提前关闭时不再删它
+                    part_path = None
+                    part_size = 0
+                    field_buffer = bytearray()
+                    buffer = buffer[index + len(delimiter):]
+                    state = "after-delimiter"
+                    yield Part(
+                        name=name,
+                        filename=filename,
+                        path=yielded_path,
+                        data=yielded_field,
+                        size=yielded_size,
+                    )
+                    continue
 
-    if part_file is not None:
-        part_file.close()
-        if part_path and part_path.exists():
-            os.unlink(part_path)
-    if state not in {"done", "after-delimiter"}:
-        raise MultipartError("multipart 请求不完整")
+                break
+
+        if state not in {"done", "after-delimiter"}:
+            raise MultipartError("multipart 请求不完整")
+    finally:
+        # 中途异常 / 调用方提前关闭生成器时，别把半截临时文件留在 %TEMP%
+        if part_file is not None:
+            try:
+                part_file.close()
+            except OSError:
+                pass
+        if part_path is not None:
+            try:
+                part_path.unlink(missing_ok=True)
+            except OSError:
+                pass

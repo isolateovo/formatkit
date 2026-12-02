@@ -122,6 +122,54 @@ def _com_process_id(app) -> int | None:
         return None
 
 
+_COM_IMAGE_NAMES = (
+    (("Word", "KWPS"), ("WINWORD.EXE", "KWPS.EXE")),
+    (("Excel", "KET"), ("EXCEL.EXE", "KET.EXE")),
+    (("PowerPoint", "KWPP"), ("POWERPNT.EXE", "KWPP.EXE")),
+)
+
+
+def _process_image_names(progid: str) -> tuple[str, ...]:
+    for prefixes, names in _COM_IMAGE_NAMES:
+        if progid.startswith(prefixes):
+            return names
+    return ()
+
+
+def _tasklist_pids(progid: str) -> set[int]:
+    """Hwnd 拿不到时的兜底：按进程名枚举 PID，再用「启动前后差集」定位本次实例。"""
+    names = _process_image_names(progid)
+    if not names:
+        return set()
+    import csv
+    import subprocess
+
+    found: set[int] = set()
+    for image in names:
+        try:
+            completed = subprocess.run(
+                ["tasklist", "/FI", f"IMAGENAME eq {image}", "/FO", "CSV", "/NH"],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+        except Exception:
+            continue
+        for row in csv.reader((completed.stdout or "").splitlines()):
+            if len(row) >= 2 and row[0].upper().endswith(".EXE"):
+                try:
+                    found.add(int(row[1]))
+                except ValueError:
+                    pass
+    return found
+
+
+def _kill_pids(pids: list[int]) -> None:
+    for pid in pids:
+        _kill_process_tree(pid)
+
+
 def _kill_process_tree(pid: int) -> None:
     """只杀脚本自己 DispatchEx 出来的那个 Office 实例，不动用户已开的文档。"""
     import subprocess
@@ -156,10 +204,15 @@ def office_to_pdf(source: Path, destination: Path) -> str:
         app = None
         watchdog: threading.Timer | None = None
         try:
+            before = _tasklist_pids(progid) if COM_TIMEOUT_S > 0 else set()
             app = win32com.client.DispatchEx(progid)
             pid = _com_process_id(app)
-            if pid and COM_TIMEOUT_S > 0:
-                watchdog = threading.Timer(COM_TIMEOUT_S, _kill_process_tree, args=(pid,))
+            # Hwnd 取不到时（部分 WPS/无窗口实例），用启动前后新增的 PID 兜底
+            watch_pids = {pid} if pid else (_tasklist_pids(progid) - before)
+            if watch_pids and COM_TIMEOUT_S > 0:
+                watchdog = threading.Timer(
+                    COM_TIMEOUT_S, _kill_pids, args=(sorted(watch_pids),)
+                )
                 watchdog.daemon = True
                 watchdog.start()
             destination.parent.mkdir(parents=True, exist_ok=True)

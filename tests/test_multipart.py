@@ -57,6 +57,27 @@ class MultipartTests(unittest.TestCase):
             for part in parts:
                 part.path.unlink(missing_ok=True)
 
+    def test_mid_parse_error_cleans_temp_file(self) -> None:
+        """请求中途断开时，已经写了一半的临时文件必须删掉。"""
+        import pathlib
+        import tempfile
+
+        body = (
+            b'--b\r\nContent-Disposition: form-data; name="files"; '
+            b'filename="a.txt"\r\n\r\nhello'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(MultipartError):
+                list(
+                    iter_parts(
+                        io.BytesIO(body),
+                        "multipart/form-data; boundary=b",
+                        len(body),
+                        pathlib.Path(tmp),
+                    )
+                )
+            self.assertEqual(list(pathlib.Path(tmp).glob("fk-part-*")), [])
+
     def test_missing_boundary_is_rejected(self) -> None:
         with self.assertRaises(MultipartError):
             list(iter_parts(io.BytesIO(b"x"), "multipart/form-data", 1))
