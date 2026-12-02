@@ -327,6 +327,46 @@ class ConversionTest(unittest.TestCase):
             gate.set()
             core_module.inspect_pdf = original  # type: ignore[assignment]
 
+    def test_delete_job_drops_record_and_upload_copy(self) -> None:
+        """移除记录后，上传副本和内存索引一起清掉；产物文件保留。"""
+        upload = self._upload(self.markdown)
+        job_id = self.service.submit([upload.id], "html")[0]
+        deadline = time.time() + 60
+        job = None
+        while time.time() < deadline:
+            job = self.service.get_job(job_id)
+            if job and job["status"] in {"done", "failed", "skipped"}:
+                break
+            time.sleep(0.1)
+        self.assertEqual(job["status"], "done", job["error"])
+        source = self.service.uploads[upload.id].path
+        self.assertTrue(source.exists())
+
+        self.assertTrue(self.service.delete_job(job_id))
+        self.assertNotIn(job_id, self.service.jobs)
+        self.assertFalse(source.exists())
+        self.assertTrue((self.outputs / job["output_name"]).is_file())
+
+    def test_prune_keeps_recent_records_only(self) -> None:
+        from core import Job
+
+        self.service.jobs.clear()
+        for index in range(6):
+            job = Job(
+                id=f"old-{index}",
+                upload_id=f"u-{index}",
+                name="x.txt",
+                source=self.markdown,
+                target="pdf",
+                output_dir=self.outputs,
+                status="done",
+            )
+            job.created_at = 1_000 + index
+            self.service.jobs[job.id] = job
+        self.service._prune(keep=2)
+        self.assertEqual(len(self.service.jobs), 2)
+        self.assertEqual(sorted(self.service.jobs), ["old-4", "old-5"])
+
     def test_cancel_queued_job(self) -> None:
         """排队中的任务取消后立即结束，不再进入转换。"""
         from core import Job

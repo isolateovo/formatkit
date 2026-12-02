@@ -39,6 +39,8 @@ STATIC_FILES = {
     "/style.css": ("style.css", "text/css; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/favicon.svg": ("favicon.svg", "image/svg+xml"),
+    "/favicon.ico": ("favicon.ico", "image/x-icon"),
+    "/icon.png": ("icon.png", "image/png"),
 }
 
 
@@ -155,6 +157,13 @@ class FormatKitHandler(BaseHTTPRequestHandler):
                 )
                 self._json(result)
                 return
+            if parsed.path == "/api/jobs/delete":
+                body = self._read_json()
+                removed = self.server.service.delete_job(
+                    str(body.get("id", "")), bool(body.get("delete_output", False))
+                )
+                self._json({"ok": removed})
+                return
             if parsed.path == "/api/jobs/cancel":
                 body = self._read_json()
                 result = self.server.service.cancel_job(str(body.get("id", "")))
@@ -270,6 +279,8 @@ class FormatKitHandler(BaseHTTPRequestHandler):
         def ps_quote(value: str) -> str:
             return "'" + str(value).replace("'", "''") + "'"
 
+        icon = self.server.web_dir / "FormatKit.ico"
+        icon_value = f"{icon},0" if icon.is_file() else f"{target},0"
         # 桌面路径交给 Windows 自己解析：OneDrive 重定向后仍然落在真实桌面。
         script = (
             "$desktop = [Environment]::GetFolderPath('Desktop');"
@@ -278,7 +289,7 @@ class FormatKitHandler(BaseHTTPRequestHandler):
             f"$s = $ws.CreateShortcut($path);"
             f"$s.TargetPath = {ps_quote(target)};"
             f"$s.WorkingDirectory = {ps_quote(target.parent)};"
-            f"$s.IconLocation = {ps_quote(str(target) + ',0')};"
+            f"$s.IconLocation = {ps_quote(icon_value)};"
             "$s.Save();"
             "Write-Output $path"
         )

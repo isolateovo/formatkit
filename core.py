@@ -568,6 +568,7 @@ class Upload:
     name: str
     path: Path
     size: int
+    created_at: float = field(default_factory=time.time)
 
     def as_dict(self) -> dict:
         return {
@@ -1095,6 +1096,63 @@ class ConversionService:
             jobs = sorted(self.jobs.values(), key=lambda item: item.created_at, reverse=True)
             return [job.as_dict() for job in jobs[:100]]
 
+    def delete_job(self, job_id: str, delete_output: bool = False) -> bool:
+        """删除一条任务记录；默认保留已生成的产物文件。"""
+        with self._lock:
+            job = self.jobs.pop(job_id, None)
+        if job is None:
+            return False
+        if delete_output and job.output is not None:
+            try:
+                job.output.unlink(missing_ok=True)
+            except OSError:
+                pass
+        self._drop_upload_if_orphan(job.upload_id)
+        return True
+
+    def _drop_upload_if_orphan(self, upload_id: str) -> None:
+        with self._lock:
+            if any(job.upload_id == upload_id for job in self.jobs.values()):
+                return
+            upload = self.uploads.pop(upload_id, None)
+            self._pdf_cache.pop(upload_id, None)
+            self._pdf_events.pop(upload_id, None)
+        if upload is not None:
+            try:
+                upload.path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    def _prune(self, keep: int = 200, upload_ttl_s: float = 6 * 3600) -> None:
+        """记录只留最近的，避免长时间运行把内存和临时目录撑爆。"""
+        finished = {"done", "failed", "skipped", "cancelled"}
+        with self._lock:
+            excess = len(self.jobs) - keep
+            victims = []
+            if excess > 0:
+                candidates = sorted(
+                    (job for job in self.jobs.values() if job.status in finished),
+                    key=lambda item: item.created_at,
+                )
+                victims = candidates[:excess]
+            for job in victims:
+                self.jobs.pop(job.id, None)
+            stale_uploads = [
+                upload
+                for upload_id, upload in self.uploads.items()
+                if upload_id not in {job.upload_id for job in self.jobs.values()}
+                and time.time() - upload.created_at > upload_ttl_s
+            ]
+            for upload in stale_uploads:
+                self.uploads.pop(upload.id, None)
+                self._pdf_cache.pop(upload.id, None)
+                self._pdf_events.pop(upload.id, None)
+        for upload in stale_uploads:
+            try:
+                upload.path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
     def job_output(self, job_id: str) -> Path | None:
         with self._lock:
             job = self.jobs.get(job_id)
@@ -1196,6 +1254,8 @@ class ConversionService:
                 job.report.setdefault("warnings", []).append(str(exc))
                 job.finished_at = time.time()
             self._release_reserved(job)
+        finally:
+            self._prune()
 
     def _release_reserved(self, job: Job) -> None:
         with self._lock:

@@ -549,12 +549,26 @@ function renderJobs() {
         </div>
         <div class="job-actions">
           ${active ? `<button class="mini-button" type="button" data-cancel="${escapeHtml(job.id)}">取消</button>` : ""}
+          ${active ? "" : `<button class="mini-button" type="button" data-remove="${escapeHtml(job.id)}">移除记录</button>`}
           ${report}
           ${download}
         </div>
       </div>
     `;
   }).join("");
+}
+
+async function removeJob(jobId) {
+  try {
+    await api("/api/jobs/delete", {
+      method: "POST",
+      body: JSON.stringify({ id: jobId }),
+    });
+    state.jobs = state.jobs.filter((job) => job.id !== jobId);
+    renderJobs();
+  } catch (error) {
+    showToast(error.message, true);
+  }
 }
 
 async function cancelJob(jobId) {
@@ -658,6 +672,11 @@ elements.jobList.addEventListener("click", (event) => {
   const cancel = event.target.closest("button[data-cancel]");
   if (cancel) {
     cancelJob(cancel.dataset.cancel);
+    return;
+  }
+  const remove = event.target.closest("button[data-remove]");
+  if (remove) {
+    removeJob(remove.dataset.remove);
     return;
   }
   const button = event.target.closest("button[data-report]");

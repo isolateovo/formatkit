@@ -38,6 +38,7 @@ py -3.12 -m PyInstaller `
   --name FormatKit `
   --distpath $distRoot `
   --workpath $workRoot `
+  --icon "$PSScriptRoot\web\FormatKit.ico" `
   --add-data "web;web" `
   --hidden-import fitz `
   --hidden-import pymupdf `
