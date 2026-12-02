@@ -1,0 +1,75 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "版本号（例如 0.2.0）"
+        required: true
+        default: "0.2.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Resolve version
+        id: version
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}"
+          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            $version = "${{ inputs.version }}"
+          }
+          $version = $version.TrimStart("v")
+          "value=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+
+      - name: Run tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Install LibreOffice and Pandoc
+        run: |
+          choco install libreoffice-fresh -y --no-progress
+          choco install pandoc -y --no-progress
+
+      - name: Build lite package
+        shell: pwsh
+        run: |
+          .\build.ps1 -Mode lite -Repo "${{ github.repository }}" -Version "${{ steps.version.outputs.value }}" -SkipPip
+
+      - name: Build full package
+        shell: pwsh
+        run: |
+          .\build.ps1 -Mode full -Repo "${{ github.repository }}" -Version "${{ steps.version.outputs.value }}" -SkipPip
+
+      - name: Build engine packs
+        shell: pwsh
+        run: |
+          .\tools\build-engine-packs.ps1
+
+      - name: Publish release assets
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.version.outputs.value }}
+          name: FormatKit v${{ steps.version.outputs.value }}
+          draft: false
+          generate_release_notes: true
+          files: |
+            release/*.zip
+            release/SHA256SUMS-*.txt

@@ -1,0 +1,26 @@
+FormatKit 引擎说明
+
+engines 文件夹是增强引擎的安装位置。
+
+精简包（lite）：
+  这里默认是空的。界面右上角灰色的引擎标签可以一键下载安装，
+  也可以把发布页下载的 engines-*.zip 用“从本地 zip 导入”装进来。
+  装完立刻生效，不用重启。
+
+完整包（full）：
+  这里已经放好 LibreOffice 与 Pandoc，任何功能都不依赖本机环境。
+
+各引擎用途与许可：
+1. LibreOffice（engines\LibreOffice）
+   用途：DOCX、XLSX、PPTX、ODF 等文档转 PDF。
+   已包含 Microsoft Visual C++ x64 运行库。
+   许可：MPL 2.0 等，详细文件位于 engines\LibreOffice。
+
+2. Pandoc（engines\Pandoc）
+   用途：Markdown、DOCX、HTML 之间的语义转换。
+   许可：GPL-2.0-or-later；对应源码见 https://github.com/jgm/pandoc/releases
+
+注意：
+- 请完整解压整个 FormatKit 文件夹，不要只移动 FormatKit.exe。
+- 删除 engines 不会丢数据，只是相关能力会变回“未安装”。
+- 引擎包只从本仓库 Release 下载，不会上传你的文档。

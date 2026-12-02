@@ -1,0 +1,277 @@
+from __future__ import annotations
+
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+from core import ConversionService
+
+
+def _make_docx(path: Path) -> None:
+    from docx import Document
+
+    document = Document()
+    document.add_heading("FormatKit 转换测试", level=1)
+    document.add_paragraph("这是一份用于验证 DOCX 转 PDF 和 HTML 的测试文档。")
+    table = document.add_table(rows=2, cols=2)
+    table.cell(0, 0).text = "格式"
+    table.cell(0, 1).text = "说明"
+    table.cell(1, 0).text = "PDF"
+    table.cell(1, 1).text = "版面固定"
+    document.save(path)
+
+
+def _make_pdf(path: Path, image_path: Path | None = None) -> None:
+    try:
+        import pymupdf as fitz
+    except ImportError:
+        import fitz  # type: ignore
+
+    document = fitz.open()
+    page = document.new_page()
+    if image_path:
+        page.insert_image(page.rect, filename=str(image_path))
+    else:
+        page.insert_text((72, 80), "FormatKit PDF conversion test", fontsize=18)
+        page.insert_text((72, 115), "Readable text layer for PDF to Word.", fontsize=11)
+    document.save(path)
+    document.close()
+
+
+def _make_image(path: Path) -> None:
+    from PIL import Image, ImageDraw
+
+    image = Image.new("RGB", (640, 420), "#f2f8f5")
+    draw = ImageDraw.Draw(image)
+    draw.rounded_rectangle((50, 50, 590, 370), radius=24, fill="#0b7f72")
+    draw.text((90, 150), "FORMATKIT", fill="white")
+    image.save(path)
+
+
+class ConversionTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.temp = tempfile.TemporaryDirectory(
+            prefix="formatkit-tests-",
+            dir=Path(__file__).resolve().parent,
+        )
+        cls.root = Path(cls.temp.name)
+        cls.fixtures = cls.root / "fixtures"
+        cls.outputs = cls.root / "outputs"
+        cls.fixtures.mkdir()
+        cls.outputs.mkdir()
+
+        cls.markdown = cls.fixtures / "sample.md"
+        cls.markdown.write_text(
+            "# FormatKit\n\n这是一段 **Markdown** 测试。\n\n- PDF\n- Word\n- HTML\n",
+            encoding="utf-8",
+        )
+        cls.image = cls.fixtures / "sample.png"
+        _make_image(cls.image)
+        cls.pdf = cls.fixtures / "text.pdf"
+        _make_pdf(cls.pdf)
+        cls.scanned = cls.fixtures / "scanned.pdf"
+        _make_pdf(cls.scanned, cls.image)
+        cls.docx = cls.fixtures / "sample.docx"
+        _make_docx(cls.docx)
+
+        cls.service = ConversionService(output_dir=cls.outputs, work_parent=cls.root)
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.service.shutdown()
+        cls.temp.cleanup()
+
+    def _upload(self, path: Path):
+        with path.open("rb") as handle:
+            return self.service.add_upload(path.name, handle)
+
+    def _convert(self, path: Path, target: str) -> dict:
+        upload = self._upload(path)
+        job_id = self.service.submit([upload.id], target)[0]
+        deadline = time.time() + 120
+        while time.time() < deadline:
+            job = self.service.get_job(job_id)
+            if job and job["status"] in {"done", "failed", "skipped"}:
+                return job
+            time.sleep(0.1)
+        self.fail("转换任务超时")
+
+    def test_scan_pdf_is_blocked(self) -> None:
+        upload = self._upload(self.scanned)
+        result = self.service.preflight(upload.id, "docx")
+        self.assertFalse(result["can_convert"])
+        self.assertEqual(result["status"], "scan_unsupported")
+        self.assertTrue(result["details"]["scanned"])
+
+    def test_image_to_pdf(self) -> None:
+        job = self._convert(self.image, "pdf")
+        self.assertEqual(job["status"], "done", job["error"])
+        output = self.outputs / job["output_name"]
+        self.assertTrue(output.is_file())
+        self.assertGreater(output.stat().st_size, 1000)
+        self.assertTrue(output.stem.startswith("sample"))
+
+    def test_markdown_to_html(self) -> None:
+        job = self._convert(self.markdown, "html")
+        self.assertEqual(job["status"], "done", job["error"])
+        text = (self.outputs / job["output_name"]).read_text(encoding="utf-8")
+        self.assertIn("FormatKit", text)
+        self.assertIn("<h1", text.lower())
+
+    def test_pdf_to_text(self) -> None:
+        job = self._convert(self.pdf, "txt")
+        self.assertEqual(job["status"], "done", job["error"])
+        text = (self.outputs / job["output_name"]).read_text(encoding="utf-8")
+        self.assertIn("FormatKit PDF conversion test", text)
+
+    def test_pdf_to_docx(self) -> None:
+        job = self._convert(self.pdf, "docx")
+        self.assertEqual(job["status"], "done", job["error"])
+        output = self.outputs / job["output_name"]
+        self.assertTrue(output.is_file())
+        self.assertGreater(output.stat().st_size, 1000)
+        self.assertTrue(output.stem.startswith("text"))
+
+    def test_docx_to_pdf(self) -> None:
+        job = self._convert(self.docx, "pdf")
+        self.assertEqual(job["status"], "done", job["error"])
+        output = self.outputs / job["output_name"]
+        self.assertTrue(output.is_file())
+        self.assertGreater(output.stat().st_size, 1000)
+
+    def test_docx_to_html(self) -> None:
+        job = self._convert(self.docx, "html")
+        self.assertEqual(job["status"], "done", job["error"])
+        text = (self.outputs / job["output_name"]).read_text(encoding="utf-8")
+        self.assertIn("FormatKit", text)
+
+    def test_docx_to_markdown(self) -> None:
+        job = self._convert(self.docx, "md")
+        self.assertEqual(job["status"], "done", job["error"])
+        text = (self.outputs / job["output_name"]).read_text(encoding="utf-8")
+        self.assertIn("FormatKit", text)
+        self.assertIn("转换测试", text)
+
+    def test_html_to_markdown(self) -> None:
+        html_source = self.fixtures / "source.html"
+        html_source.write_text(
+            "<h1>网页标题</h1><p>用于验证 HTML 到 Markdown。</p>",
+            encoding="utf-8",
+        )
+        job = self._convert(html_source, "md")
+        self.assertEqual(job["status"], "done", job["error"])
+        text = (self.outputs / job["output_name"]).read_text(encoding="utf-8")
+        self.assertIn("# 网页标题", text)
+
+    def test_duplicate_conversion_does_not_overwrite(self) -> None:
+        first = self._convert(self.image, "pdf")
+        second = self._convert(self.image, "pdf")
+        self.assertEqual(first["status"], "done", first["error"])
+        self.assertEqual(second["status"], "done", second["error"])
+        self.assertNotEqual(first["output_name"], second["output_name"])
+        self.assertTrue((self.outputs / first["output_name"]).exists())
+        self.assertTrue((self.outputs / second["output_name"]).exists())
+
+    def test_markdown_to_pdf(self) -> None:
+        job = self._convert(self.markdown, "pdf")
+        self.assertEqual(job["status"], "done", job["error"])
+        output = self.outputs / job["output_name"]
+        self.assertGreater(output.stat().st_size, 2000)
+        # 内置排版应该只嵌入用到字形的子集，而不是整份中文字体
+        self.assertLess(output.stat().st_size, 3 * 1024 * 1024)
+
+    def test_html_to_pdf_keeps_chinese_text(self) -> None:
+        html_source = self.fixtures / "page.html"
+        html_source.write_text(
+            "<html><body><h1>中文标题</h1><p>正文测试 English 123。</p></body></html>",
+            encoding="utf-8",
+        )
+        job = self._convert(html_source, "pdf")
+        self.assertEqual(job["status"], "done", job["error"])
+        import pymupdf
+
+        document = pymupdf.open(self.outputs / job["output_name"])
+        try:
+            text = document[0].get_text()
+        finally:
+            document.close()
+        self.assertIn("中文标题", text)
+        self.assertIn("English", text)
+
+    def test_txt_to_docx(self) -> None:
+        plain = self.fixtures / "notes.txt"
+        plain.write_text("第一段\n\n第二段", encoding="utf-8")
+        job = self._convert(plain, "docx")
+        self.assertEqual(job["status"], "done", job["error"])
+        self.assertGreater((self.outputs / job["output_name"]).stat().st_size, 1000)
+
+    def test_pdf_to_xlsx_falls_back_to_text(self) -> None:
+        job = self._convert(self.pdf, "xlsx")
+        self.assertEqual(job["status"], "done", job["error"])
+        from openpyxl import load_workbook
+
+        workbook = load_workbook(self.outputs / job["output_name"])
+        try:
+            values = [
+                str(cell.value)
+                for sheet in workbook.worksheets
+                for row in sheet.iter_rows()
+                for cell in row
+                if cell.value
+            ]
+        finally:
+            workbook.close()
+        self.assertTrue(any("FormatKit" in value for value in values))
+
+    def test_sparse_text_pdf_is_not_treated_as_scanned(self) -> None:
+        """每页只有几个字的真 PDF（设计图/乐谱/图表）不能被判成扫描件。"""
+        import pymupdf
+
+        sparse = self.fixtures / "sparse.pdf"
+        document = pymupdf.open()
+        for index in range(30):
+            page = document.new_page()
+            page.insert_text((72, 100), f"P{index + 1}", fontsize=10)
+        document.save(sparse)
+        document.close()
+
+        upload = self._upload(sparse)
+        result = self.service.preflight(upload.id, "docx")
+        self.assertFalse(result["details"].get("scanned"), result["details"])
+        self.assertTrue(result["can_convert"], result["warnings"])
+
+    def test_output_reservation_is_unique(self) -> None:
+        """并发选名必须是原子占位：两次占位得到两个不同的真实文件。"""
+        from core import unique_path
+
+        first = unique_path(self.outputs, "same-name", ".pdf")
+        second = unique_path(self.outputs, "same-name", ".pdf")
+        try:
+            self.assertNotEqual(first, second)
+            self.assertTrue(first.exists())
+            self.assertTrue(second.exists())
+        finally:
+            first.unlink(missing_ok=True)
+            second.unlink(missing_ok=True)
+
+    def test_failed_conversion_releases_reserved_name(self) -> None:
+        """转换失败不能留下 0 字节文件占着干净名字。"""
+        broken = self.fixtures / "broken.docx"
+        broken.write_bytes(b"not a real docx")
+        upload = self._upload(broken)
+        job_id = self.service.submit([upload.id], "html")[0]
+        deadline = time.time() + 60
+        while time.time() < deadline:
+            job = self.service.get_job(job_id)
+            if job and job["status"] in {"done", "failed", "skipped"}:
+                break
+            time.sleep(0.1)
+        self.assertEqual(job["status"], "failed", job)
+        leftovers = [p for p in self.outputs.iterdir() if p.name.startswith("broken") and p.stat().st_size == 0]
+        self.assertEqual(leftovers, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

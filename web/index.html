@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>FormatKit · 本地格式转换</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div class="ambient ambient-one"></div>
+  <div class="ambient ambient-two"></div>
+
+  <header class="topbar shell">
+    <a class="brand" href="/" aria-label="FormatKit 首页">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 32 32" fill="none">
+          <path d="M7 5.5h12.5L25 11v15.5H7z" stroke="currentColor" stroke-width="2.2"/>
+          <path d="M19.5 5.5V11H25M11 16h10M11 21h7" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+        </svg>
+      </span>
+      <span>
+        <strong>FormatKit</strong>
+        <small>本地格式转换</small>
+      </span>
+    </a>
+    <div class="engine-bar" id="engine-bar" aria-label="转换引擎状态">
+      <span class="engine-loading">正在检查本机引擎…</span>
+    </div>
+  </header>
+
+  <main class="shell">
+    <section class="hero">
+      <div class="eyebrow"><span class="pulse"></span> 文件不出本机</div>
+      <h1><span>把格式转换，</span><span>做得清楚一点。</span></h1>
+      <p>拖入文件，选择目标格式。转换前先看能力与限制，转换后如实告诉你哪些内容需要人工确认。</p>
+    </section>
+
+    <section class="converter card" aria-labelledby="converter-title">
+      <div class="section-heading">
+        <div>
+          <span class="step">01</span>
+          <h2 id="converter-title">添加文件</h2>
+        </div>
+        <span class="quiet">单文件最大 200 MB</span>
+      </div>
+
+      <button class="drop-zone" id="drop-zone" type="button">
+        <span class="drop-icon" aria-hidden="true">
+          <svg viewBox="0 0 32 32" fill="none">
+            <path d="M16 21V7m0 0-5 5m5-5 5 5M7 20v5h18v-5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </span>
+        <span class="drop-title">把文件拖到这里</span>
+        <span class="drop-or">或点击选择文件</span>
+        <span class="drop-formats">PDF · Word · Excel · PowerPoint · Markdown · HTML · 图片</span>
+      </button>
+      <input id="file-input" type="file" multiple hidden
+        accept=".pdf,.docx,.doc,.xlsx,.xls,.pptx,.ppt,.odt,.ods,.odp,.md,.markdown,.txt,.html,.htm,.png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff">
+
+      <div class="upload-status" id="upload-status" role="status" hidden></div>
+
+      <div class="file-panel" id="file-panel" hidden>
+        <div class="file-panel-head">
+          <span><strong id="file-count">0</strong> 个文件</span>
+          <button class="text-button" id="clear-files" type="button">清空</button>
+        </div>
+        <div class="file-list" id="file-list"></div>
+      </div>
+
+      <div class="control-row">
+        <div>
+          <span class="step">02</span>
+          <h2>选择目标格式</h2>
+        </div>
+        <div class="target-picker" id="target-picker" role="radiogroup" aria-label="目标格式">
+          <button type="button" data-target="pdf" role="radio" aria-checked="true">PDF</button>
+          <button type="button" data-target="docx" role="radio" aria-checked="false">Word</button>
+          <button type="button" data-target="xlsx" role="radio" aria-checked="false">Excel</button>
+          <button type="button" data-target="md" role="radio" aria-checked="false">Markdown</button>
+          <button type="button" data-target="txt" role="radio" aria-checked="false">TXT</button>
+          <button type="button" data-target="html" role="radio" aria-checked="false">HTML</button>
+        </div>
+      </div>
+
+      <div class="action-row">
+        <div class="privacy-note">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M7 10V7a5 5 0 0 1 10 0v3M5 10h14v10H5z" stroke="currentColor" stroke-width="1.8"/>
+          </svg>
+          转换在本机完成，不上传文件
+        </div>
+        <div class="action-buttons">
+          <button class="secondary-button" id="shortcut-button" type="button" hidden>创建桌面快捷方式</button>
+          <button class="secondary-button" id="open-output" type="button">打开输出目录</button>
+          <button class="primary-button" id="start-button" type="button" disabled>
+            <span>开始转换</span>
+            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M4 10h12m-5-5 5 5-5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <section class="results card" aria-labelledby="results-title">
+      <div class="section-heading">
+        <div>
+          <span class="step">03</span>
+          <h2 id="results-title">转换结果</h2>
+        </div>
+        <span class="quiet" id="output-path">输出到本机 FormatKit_输出</span>
+      </div>
+      <div class="empty-results" id="empty-results">
+        <span class="empty-mark">✓</span>
+        <p>完成的文件会出现在这里</p>
+        <small>你可以随时查看转换说明、打开文件或定位输出目录。</small>
+      </div>
+      <div class="job-list" id="job-list"></div>
+    </section>
+
+    <aside class="boundary-note">
+      <strong>这一版不做的两件事</strong>
+      <span>扫描 PDF 转 Word、OCR 识别暂不提供。PDF→Word 会尽力重建版面，但复杂公式、分栏和页眉页脚仍需人工校对。</span>
+    </aside>
+  </main>
+
+  <footer class="shell footer">
+    <span>FormatKit <span id="app-version">0.2</span></span>
+    <span>本机处理 · 不覆盖源文件 · 重名自动加序号</span>
+  </footer>
+
+  <dialog class="packs-dialog" id="packs-dialog">
+    <div class="dialog-head">
+      <div>
+        <span class="eyebrow">能力扩充</span>
+        <h2>增强引擎</h2>
+      </div>
+      <button class="icon-button" type="button" data-close-packs aria-label="关闭">×</button>
+    </div>
+    <p class="packs-intro">
+      基础和 PDF 能力已经随包携带。下面这些引擎体积较大，精简包里按需安装一次即可永久生效；
+      也可以直接从本地导入发布页下载的引擎包 zip。
+    </p>
+    <div class="pack-list" id="pack-list"></div>
+    <div class="packs-actions">
+      <label class="secondary-button file-label">
+        从本地 zip 导入
+        <input id="pack-file" type="file" accept=".zip" hidden>
+      </label>
+      <button class="secondary-button" type="button" data-close-packs>关闭</button>
+    </div>
+    <div class="packs-status" id="packs-status" role="status"></div>
+  </dialog>
+
+  <dialog class="report-dialog" id="report-dialog">
+    <form method="dialog">
+      <div class="dialog-head">
+        <div>
+          <span class="eyebrow">转换说明</span>
+          <h2 id="report-title">文件详情</h2>
+        </div>
+        <button class="icon-button" value="close" aria-label="关闭">×</button>
+      </div>
+      <div id="report-content"></div>
+    </form>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="/app.js" defer></script>
+</body>
+</html>

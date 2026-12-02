@@ -1,0 +1,17 @@
+Microsoft Visual C++ Runtime
+
+FormatKit 完整包在 engines\LibreOffice\program 中携带以下 Microsoft
+Visual C++ x64 可再发行运行库，以便 LibreOffice Portable 在未安装
+Visual C++ Redistributable 的 Windows 电脑上运行：
+
+- msvcp140.dll
+- msvcp140_1.dll
+- msvcp140_2.dll
+- vcruntime140.dll
+- vcruntime140_1.dll
+
+这些文件随 Microsoft Visual C++ Redistributable 分发。若需要重新安装或
+获取更新版本，请从 Microsoft 官方下载页面获取 x64 版本：
+https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist
+
+Microsoft、Visual C++ 和相关名称是 Microsoft Corporation 的商标。

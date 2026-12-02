@@ -1,0 +1,14 @@
+﻿__pycache__/
+*.py[cod]
+*.spec
+build/
+dist/
+dist-*/
+release/
+FormatKit_输出/
+.venv/
+venv/
+.pytest_cache/
+tmp_*
+*.log
+!engines/.gitkeep

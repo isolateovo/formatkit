@@ -1,0 +1,23 @@
+﻿FormatKit 使用说明
+
+1. 解压整个 FormatKit 文件夹，不要只移动 exe。
+2. 双击 FormatKit.exe，浏览器会自动打开本地转换界面。
+3. 拖入文件，选择目标格式，确认预检结果后开始转换。
+4. 产物默认保存在程序旁的 FormatKit_输出 文件夹。
+
+精简包自带的能力（无需装任何东西）：
+- PDF 转 Word / Excel / Markdown / TXT
+- 图片转 PDF（逐张转换）
+- Word / Excel / PowerPoint / ODF 转 PDF：优先调用本机 Office/WPS；
+  没有 Office/WPS 时，Word 文档用内置排版引擎生成 PDF，
+  Excel / PowerPoint 需要 Office/WPS 或 LibreOffice 引擎包
+- Markdown / TXT / HTML 转 PDF、DOCX
+- DOCX 转 Markdown / HTML，HTML 转 Markdown
+
+需要补装的能力（点右上角灰色引擎标签）：
+- LibreOffice 引擎包：Office/ODF 转 PDF 的稳定高保真路线、ODF 支持
+- Pandoc 引擎包：DOCX / Markdown / HTML 之间的高保真互转
+
+本工具不上传文件，只有“下载增强引擎”这一步会联网。
+扫描 PDF 转 Word 和 OCR 不在当前版本范围内。
+未签名程序首次运行时，Windows 可能显示 SmartScreen 提示；确认来源后可选择“更多信息 → 仍要运行”。
