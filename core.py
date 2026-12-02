@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import zipfile
 import threading
 import time
 import uuid
@@ -13,6 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, BinaryIO
+from urllib.parse import unquote
 
 from errors import JobCancelled
 from engines import Engines
@@ -312,8 +314,10 @@ def inspect_pdf(path: Path) -> dict:
         pages = document.page_count
         characters = 0
         pages_with_text = 0
+        checked_pages = 0
         early_exit = False
         for page in document:
+            checked_pages += 1
             length = len(page.get_text("text").strip())
             characters += length
             if length >= 1:
@@ -324,6 +328,9 @@ def inspect_pdf(path: Path) -> dict:
                 break
         result["pages"] = pages
         result["characters"] = characters
+        result["checked_pages"] = checked_pages
+        result["partial"] = bool(early_exit and checked_pages < pages)
+        result["pages_without_text"] = max(0, checked_pages - pages_with_text)
         if early_exit:
             result["textual"] = True
         else:
@@ -373,6 +380,58 @@ def _pymupdf():
     return pymupdf
 
 
+_MD_IMAGE = re.compile(r"(!\[[^\]]*\]\()([^)\s]+)(\s+\"[^\"]*\")?\)")
+_HTML_IMAGE = re.compile(r'(<img[^>]+src=)"([^"]+)"', re.IGNORECASE)
+
+
+def _flatten_media(media_dir: Path) -> None:
+    """把 media/media/xx.png 这类多套一层的结果压平，引用才稳定。"""
+    if not media_dir.is_dir():
+        return
+    for child in list(media_dir.rglob("*")):
+        if child.is_dir() or child.parent == media_dir:
+            continue
+        target = media_dir / child.name
+        index = 1
+        while target.exists():
+            target = media_dir / f"{child.stem}_{index}{child.suffix}"
+            index += 1
+        child.replace(target)
+    for child in sorted(media_dir.rglob("*"), key=lambda item: -len(item.parts)):
+        if child.is_dir() and child != media_dir:
+            try:
+                child.rmdir()
+            except OSError:
+                pass
+
+
+def _relativize_media(markdown_path: Path, media_dir: Path) -> list[str]:
+    """图片链接改成相对 Markdown 的路径，返回仍指向本机绝对路径的条目。"""
+    if not media_dir.is_dir():
+        return []
+    _flatten_media(media_dir)
+    names = {item.name for item in media_dir.iterdir() if item.is_file()}
+    text = markdown_path.read_text(encoding="utf-8")
+    missing: list[str] = []
+
+    def fix(target: str) -> str:
+        clean = unquote(target).replace("\\", "/")
+        base = Path(clean).name
+        if base in names:
+            return f"{media_dir.name}/{base}"
+        if re.match(r"^[A-Za-z]:", target) or target.startswith("/"):
+            missing.append(target)
+        return target
+
+    def replace_md(match: re.Match) -> str:
+        return f"{match.group(1)}{fix(match.group(2))}{match.group(3) or ''})"
+
+    text = _MD_IMAGE.sub(replace_md, text)
+    text = _HTML_IMAGE.sub(lambda m: f'{m.group(1)}"{fix(m.group(2))}"', text)
+    markdown_path.write_text(text, encoding="utf-8")
+    return missing
+
+
 def _pdf_to_markdown(source: Path, destination: Path, media_dir: Path) -> bool:
     """用 pymupdf4llm 输出带标题层级、表格和插图的 Markdown。
 
@@ -399,6 +458,8 @@ def _pdf_to_markdown(source: Path, destination: Path, media_dir: Path) -> bool:
     destination.write_text(markdown.rstrip() + "\n", encoding="utf-8")
     if media_dir.is_dir() and not any(media_dir.iterdir()):
         media_dir.rmdir()
+    else:
+        _relativize_media(destination, media_dir)
     return True
 
 
@@ -483,20 +544,43 @@ def _pdf_to_excel(source: Path, destination: Path) -> dict:
     return {"tables": table_count, "pages": len(page_texts)}
 
 
-def _copy_image_to_pdf(source: Path, destination: Path) -> None:
-    from PIL import Image
+def _copy_image_to_pdf(source: Path, destination: Path) -> int:
+    """图片转 PDF，返回写入页数。
 
+    - 应用 EXIF Orientation，竖拍照片不会躺倒；
+    - 多帧 TIFF / 动画 WebP 每帧一页，不再静默只保留第一帧；
+    - 透明区域铺白底。
+    """
+    from PIL import Image, ImageOps, ImageSequence
+
+    frames = []
     with Image.open(source) as image:
-        if image.mode in {"RGBA", "LA"} or (
-            image.mode == "P" and "transparency" in image.info
-        ):
-            rgba = image.convert("RGBA")
-            background = Image.new("RGB", rgba.size, "white")
-            background.paste(rgba, mask=rgba.getchannel("A"))
-            rgb = background
-        else:
-            rgb = image.convert("RGB")
-        rgb.save(destination, "PDF", resolution=150.0)
+        for index, frame in enumerate(ImageSequence.Iterator(image)):
+            if index >= 200:
+                break
+            page = frame.copy()
+            try:
+                page = ImageOps.exif_transpose(page)
+            except Exception:
+                pass
+            if page.mode in {"RGBA", "LA"} or (
+                page.mode == "P" and "transparency" in page.info
+            ):
+                rgba = page.convert("RGBA")
+                background = Image.new("RGB", rgba.size, "white")
+                background.paste(rgba, mask=rgba.getchannel("A"))
+                page = background
+            else:
+                page = page.convert("RGB")
+            frames.append(page)
+    if not frames:
+        raise RuntimeError("图片没有可读取的帧")
+    first, rest = frames[0], frames[1:]
+    first.save(
+        destination, "PDF", resolution=150.0,
+        save_all=bool(rest), append_images=rest,
+    )
+    return len(frames)
 
 
 def _convert_with_soffice(source: Path, destination: Path, engines: Engines, cancel=None) -> None:
@@ -591,6 +675,7 @@ class Job:
     progress: int = 0
     engine: str = ""
     output: Path | None = None
+    archive: Path | None = None
     reserved: Path | None = None
     cancel_requested: bool = False
     report: dict = field(default_factory=dict)
@@ -615,6 +700,11 @@ class Job:
             "progress": self.progress,
             "engine": self.engine,
             "output_name": self.output.name if self.output else "",
+            "has_media": bool(
+                self.output
+                and self.output.suffix.lower() == ".md"
+                and self.output.with_name(f"{self.output.stem}_media").is_dir()
+            ),
             "outputs": outputs,
             "report": self.report,
             "error": self.error,
@@ -800,6 +890,16 @@ class ConversionService:
             if pdf_info.get("error"):
                 result["warnings"].append(pdf_info["error"])
                 return result
+            if pdf_info.get("partial"):
+                checked = pdf_info.get("checked_pages") or pdf_info.get("pages") or 0
+                result["warnings"].append(
+                    f"文件较大，预检只抽查了前 {checked} 页；其余页面若为扫描件不会做 OCR。"
+                )
+            elif pdf_info.get("pages_without_text"):
+                result["warnings"].append(
+                    f"检测到 {pdf_info['pages_without_text']} 页没有可提取文字"
+                    "（可能是扫描页），这些页面不会做 OCR，转换后请检查。"
+                )
             if pdf_info["scanned"]:
                 result["warnings"].append(
                     "这是扫描版或没有可用文字层的 PDF。当前版本按你的要求不提供扫描 PDF 转 Word/文本，请先使用 OCR 工具添加文字层。"
@@ -820,7 +920,7 @@ class ConversionService:
                         "medium",
                         "尽力重建段落、表格和图片；公式、分栏、页眉页脚可能偏移，需要人工校对。",
                     ),
-                    "warnings": [
+                    "warnings": result["warnings"] + [
                         "PDF 不保存 Word 的原始结构，转换结果是按版面重建，不承诺 100% 还原。"
                     ],
                 })
@@ -957,9 +1057,12 @@ class ConversionService:
             return False
         return False
 
+    def _soffice_usable(self) -> bool:
+        return bool(self.engines.soffice) and bool(getattr(self.engines, "soffice_runtime_ready", False))
+
     def _preflight_office_pdf(self, result: dict, source_ext: str) -> dict:
         if source_ext in lightconvert.ODF_EXTS:
-            if self.engines.soffice:
+            if self._soffice_usable():
                 result.update({
                     "can_convert": True,
                     "status": "ready",
@@ -986,7 +1089,7 @@ class ConversionService:
             })
             return result
 
-        if self.engines.soffice:
+        if self._soffice_usable():
             result.update({
                 "can_convert": True,
                 "status": "ready",
@@ -1089,6 +1192,44 @@ class ConversionService:
         self._drop_upload_if_orphan(job.upload_id)
         return True
 
+    def delete_upload(self, upload_id: str) -> bool:
+        """删除未被运行中任务使用的上传副本（界面移除待转文件时调用）。"""
+        with self._lock:
+            if any(
+                job.upload_id == upload_id and job.status in {"queued", "running"}
+                for job in self.jobs.values()
+            ):
+                raise ValueError("这个文件正在转换，请先取消任务")
+            upload = self.uploads.pop(upload_id, None)
+            self._pdf_cache.pop(upload_id, None)
+            self._pdf_events.pop(upload_id, None)
+        if upload is None:
+            return False
+        try:
+            upload.path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return True
+
+    def clear_uploads(self) -> int:
+        with self._lock:
+            candidates = [
+                upload_id
+                for upload_id in self.uploads
+                if not any(
+                    job.upload_id == upload_id and job.status in {"queued", "running"}
+                    for job in self.jobs.values()
+                )
+            ]
+        removed = 0
+        for upload_id in candidates:
+            try:
+                if self.delete_upload(upload_id):
+                    removed += 1
+            except ValueError:
+                continue
+        return removed
+
     def _drop_upload_if_orphan(self, upload_id: str) -> None:
         with self._lock:
             if any(job.upload_id == upload_id for job in self.jobs.values()):
@@ -1143,6 +1284,32 @@ class ConversionService:
             if not job or not job.output or not job.output.is_file():
                 return None
             return job.output
+
+    def job_download(self, job_id: str) -> tuple[Path, str]:
+        """下载入口：Markdown 带图片时打成 zip，其余直接给产物。"""
+        with self._lock:
+            job = self.jobs.get(job_id)
+        if not job or not job.output or not job.output.is_file():
+            raise ValueError("产物不存在或尚未完成")
+        media = job.output.with_name(f"{job.output.stem}_media")
+        if job.output.suffix.lower() != ".md" or not media.is_dir():
+            return job.output, job.output.name
+        with self._lock:
+            if job.archive and job.archive.is_file():
+                return job.archive, job.archive.name
+        archive = job.output.parent / f"{job.output.stem}.zip"
+        index = 1
+        while archive.exists():
+            archive = job.output.parent / f"{job.output.stem}_{index}.zip"
+            index += 1
+        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as handle:
+            handle.write(job.output, job.output.name)
+            for item in sorted(media.rglob("*")):
+                if item.is_file():
+                    handle.write(item, f"{media.name}/{item.relative_to(media).as_posix()}")
+        with self._lock:
+            job.archive = archive
+        return archive, archive.name
 
     def _get_upload(self, upload_id: str) -> Upload:
         with self._lock:
@@ -1328,14 +1495,17 @@ class ConversionService:
                 provider = lightconvert.office_provider(source_ext)
                 if provider:
                     try:
-                        engine_used = lightconvert.office_to_pdf(job.source, destination)
+                        engine_used = lightconvert.office_to_pdf(
+                job.source, destination,
+                warnings=job.report.setdefault("warnings", []),
+            )
                         converted = destination.stat().st_size > 0
                     except Exception:
                         # 本机 Office/WPS 抽风时退回引擎包或内置排版，别让任务直接失败
                         engine_used = ""
                         converted = False
             if not converted:
-                if self.engines.soffice:
+                if self._soffice_usable():
                     _convert_with_soffice(job.source, destination, self.engines, cancel=lambda: job.cancel_requested)
                     engine_used = "LibreOffice"
                 elif source_ext == ".docx" and getattr(self.engines, "mammoth", False):
@@ -1377,10 +1547,14 @@ class ConversionService:
 
         if source_ext in IMAGE_EXTS and job.target == "pdf":
             destination = self._reserve(job, output_stem, ".pdf")
-            _copy_image_to_pdf(job.source, destination)
+            pages = _copy_image_to_pdf(job.source, destination)
             with self._lock:
                 job.report["kept"] = ["图片外观", "图片分辨率", "透明区域的白色背景"]
                 job.report["lost"] = ["可搜索文字层（本版本不做 OCR）"]
+                if pages > 1:
+                    job.report["warnings"].append(
+                        f"这是多帧图片，已按 {pages} 帧写入 {pages} 页 PDF。"
+                    )
             return destination
 
         if source_ext == ".pdf" and job.target == "md":
@@ -1390,6 +1564,11 @@ class ConversionService:
             if not upgraded:
                 text = _pdf_text(job.source, markdown=True)
                 destination.write_text(text + "\n", encoding="utf-8")
+            if media.is_dir():
+                with self._lock:
+                    job.report["warnings"].append(
+                        "产物含图片：下载时会打成一个 zip，解压后 Markdown 与 _media 必须放在同一目录。"
+                    )
             with self._lock:
                 job.report["kept"] = (
                     ["标题层级", "列表", "表格", "插图（导出到 _media 目录）", "页序"]
@@ -1474,6 +1653,14 @@ class ConversionService:
             source_format, target_format = semantic[key]
             destination = self._reserve(job, output_stem, extension)
             _pandoc_convert(job.source, destination, source_format, target_format, self.engines, cancel=lambda: job.cancel_requested)
+            media = destination.with_name(f"{destination.stem}_media")
+            if destination.suffix.lower() == ".md" and media.is_dir():
+                missing = _relativize_media(destination, media)
+                if missing:
+                    with self._lock:
+                        job.report.setdefault("warnings", []).append(
+                            f"有 {len(missing)} 处图片链接无法改为相对路径，请检查产物。"
+                        )
             with self._lock:
                 job.report["kept"] = ["标题层级", "段落", "列表", "链接", "表格和图片的语义结构"]
                 job.report["lost"] = ["复杂分栏、文本框和精确定位的还原一致性"]

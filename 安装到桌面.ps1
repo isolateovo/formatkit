@@ -41,7 +41,13 @@ function New-Shortcut {
   $shortcut = $shell.CreateShortcut($Path)
   $shortcut.TargetPath = $installedExe
   $shortcut.WorkingDirectory = $target
-  $shortcut.IconLocation = "$installedExe,0"
+  $icon = Join-Path $target "_internal\web\FormatKit.ico"
+  if (Test-Path -LiteralPath $icon) {
+    $shortcut.IconLocation = "$icon,0"
+  }
+  else {
+    $shortcut.IconLocation = "$installedExe,0"
+  }
   $shortcut.Description = "FormatKit 本地格式转换"
   $shortcut.Save()
 }

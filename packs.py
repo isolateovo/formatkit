@@ -1,9 +1,10 @@
 """增强引擎包：下载、校验、导入、状态。
 
-设计目标：精简包（约 300 MB）解压即用，拿走全部 PDF 能力；Office→PDF 与
-Pandoc 语义转换这类体积大的能力，做成可随时补齐的引擎包，用户点一下就好，
-也可以用离线 zip 导入。完整包（约 1.2 GB）则把这些引擎直接放在 engines/ 里，
-安装包管理会自动识别为“已内置”。
+设计目标：精简包（压缩约 90 MB，解压约 215 MB）解压即用，带走全部 PDF 能力；
+Office→PDF 与 Pandoc 语义转换这类体积大的能力，做成可随时补齐的引擎包
+（LibreOffice 约 270 MB 下载 / 640 MB 安装，Pandoc 约 41 MB / 230 MB），
+用户点一下就好，也可以用离线 zip 导入。完整包（压缩约 400 MB，解压约 1.1 GB）
+则把这些引擎直接放在 engines/ 里，安装包管理会自动识别为“已内置”。
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ import os
 import shutil
 import tempfile
 import threading
+import uuid
 import time
 import zipfile
 from dataclasses import dataclass, field
@@ -262,36 +264,64 @@ def _detect_layout(root: Path, spec: PackSpec) -> Path | None:
     return None
 
 
+_INSTALL_LOCK = threading.Lock()
+
+
 def install_archive(archive_path: Path) -> dict:
-    """把一个引擎包 zip 安装进 engines/，返回安装结果。"""
+    """把一个引擎 zip 安装到 engines/，失败时回滚旧版本。
+
+    下载和离线导入共用这把锁：同一时间只允许一个安装。
+    流程是「旧目录改名备份 → 新目录就位 → 校验 → 删备份」，
+    任何一步失败都恢复旧目录，避免更新失败把可用引擎弄没。
+    """
     archive_path = Path(archive_path)
     if not archive_path.is_file():
-        raise PackError("找不到引擎包文件")
+        raise PackError("找不到引擎文件")
     if archive_path.stat().st_size > MAX_ARCHIVE_BYTES:
         raise PackError("引擎包体积异常，已拒绝安装")
+    if not _INSTALL_LOCK.acquire(blocking=False):
+        raise PackError("另一个引擎包正在安装，请稍候再试")
 
-    with tempfile.TemporaryDirectory(prefix="formatkit-pack-") as temp_dir:
-        temp = Path(temp_dir)
-        try:
-            with zipfile.ZipFile(archive_path) as archive:
-                _safe_members(archive)
-                archive.extractall(temp)
-        except zipfile.BadZipFile as exc:
-            raise PackError("这不是有效的 zip 压缩包") from exc
+    try:
+        with tempfile.TemporaryDirectory(prefix="formatkit-pack-") as temp_dir:
+            temp = Path(temp_dir)
+            try:
+                with zipfile.ZipFile(archive_path) as archive:
+                    _safe_members(archive)
+                    archive.extractall(temp)
+            except zipfile.BadZipFile as exc:
+                raise PackError("这不是有效的 zip 压缩包") from exc
 
-        installed: list[dict] = []
-        for spec in PACKS:
-            source = _detect_layout(temp, spec)
-            if not source:
-                continue
-            destination = pack_path(spec)
-            if destination.exists():
-                shutil.rmtree(destination, ignore_errors=True)
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(source), str(destination))
-            installed.append(spec.as_dict())
-        if not installed:
-            raise PackError("压缩包里没有找到可识别的引擎（LibreOffice / Pandoc）")
+            installed: list[dict] = []
+            for spec in PACKS:
+                source = _detect_layout(temp, spec)
+                if not source:
+                    continue
+                destination = pack_path(spec)
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                backup = destination.with_name(
+                    f"{destination.name}.bak-{uuid.uuid4().hex[:8]}"
+                )
+                moved_backup = False
+                if destination.exists():
+                    destination.rename(backup)
+                    moved_backup = True
+                try:
+                    shutil.move(str(source), str(destination))
+                    if not (destination / spec.marker).is_file():
+                        raise PackError(f"{spec.name} 安装后缺少关键文件，已回滚")
+                except Exception:
+                    shutil.rmtree(destination, ignore_errors=True)
+                    if moved_backup:
+                        backup.rename(destination)
+                    raise
+                if moved_backup:
+                    shutil.rmtree(backup, ignore_errors=True)
+                installed.append(spec.as_dict())
+            if not installed:
+                raise PackError("压缩包里没有找到可识别的引擎（LibreOffice / Pandoc）")
+    finally:
+        _INSTALL_LOCK.release()
     return {"installed": installed}
 
 

@@ -136,6 +136,22 @@ def _process_image_names(progid: str) -> tuple[str, ...]:
     return ()
 
 
+def _decode_console(data: bytes | None) -> str:
+    """中文 Windows 的 tasklist 用 OEM/ANSI 代码页，不能按 UTF-8 硬解。
+
+    Python UTF-8 Mode 下 text=True 会抛 UnicodeDecodeError，标准输出变空，
+    PID 兜底就失效了。这里按 mbcs（系统 ANSI）解码，再退回 UTF-8。
+    """
+    if not data:
+        return ""
+    for encoding in ("mbcs", "oem", "utf-8"):
+        try:
+            return data.decode(encoding)
+        except (LookupError, UnicodeDecodeError):
+            continue
+    return data.decode("utf-8", "replace")
+
+
 def _tasklist_pids(progid: str) -> set[int]:
     """Hwnd 拿不到时的兜底：按进程名枚举 PID，再用「启动前后差集」定位本次实例。"""
     names = _process_image_names(progid)
@@ -150,13 +166,12 @@ def _tasklist_pids(progid: str) -> set[int]:
             completed = subprocess.run(
                 ["tasklist", "/FI", f"IMAGENAME eq {image}", "/FO", "CSV", "/NH"],
                 capture_output=True,
-                text=True,
                 timeout=10,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
         except Exception:
             continue
-        for row in csv.reader((completed.stdout or "").splitlines()):
+        for row in csv.reader(_decode_console(completed.stdout).splitlines()):
             if len(row) >= 2 and row[0].upper().endswith(".EXE"):
                 try:
                     found.add(int(row[1]))
@@ -185,7 +200,9 @@ def _kill_process_tree(pid: int) -> None:
         pass
 
 
-def office_to_pdf(source: Path, destination: Path) -> str:
+def office_to_pdf(
+    source: Path, destination: Path, warnings: list[str] | None = None
+) -> str:
     """用本机 Office/WPS 导出 PDF，返回实际使用的程序名。
 
     损坏文件可能让 Office 弹模态框、COM 调用永久挂起；这里：
@@ -215,6 +232,11 @@ def office_to_pdf(source: Path, destination: Path) -> str:
                 )
                 watchdog.daemon = True
                 watchdog.start()
+            elif COM_TIMEOUT_S > 0 and warnings is not None:
+                warnings.append(
+                    "没有定位到本次启动的 Office 进程，超时看门狗未启用；"
+                    "如果转换卡住，请在任务管理器结束对应的 Word/Excel/PowerPoint。"
+                )
             destination.parent.mkdir(parents=True, exist_ok=True)
             if progid.startswith(("Word", "KWPS")):
                 app.Visible = False

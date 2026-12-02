@@ -89,6 +89,20 @@ class PackInstallTest(unittest.TestCase):
         finally:
             packs.config_file = original  # type: ignore[assignment]
 
+    def test_install_rolls_back_when_move_fails(self) -> None:
+        from unittest import mock
+
+        destination = self.root / "engines" / "Pandoc"
+        destination.mkdir(parents=True)
+        (destination / "pandoc.exe").write_bytes(b"old")
+        archive = self._make_zip({"Pandoc/pandoc.exe": b"new"})
+
+        with mock.patch("packs.shutil.move", side_effect=OSError("disk full")):
+            with self.assertRaises(Exception):
+                packs.install_archive(archive)
+
+        self.assertEqual((destination / "pandoc.exe").read_bytes(), b"old")
+
     def test_background_import_finishes_and_cleans_up(self) -> None:
         import time
 

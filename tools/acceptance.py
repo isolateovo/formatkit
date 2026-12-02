@@ -75,12 +75,16 @@ cells = [c for row in workbook.active.iter_rows() for c in row if c.value]
 print("Excel 注入：", [(c.value, c.data_type) for c in cells])
 assert all(c.data_type != "f" for c in cells), "仍被写成公式"
 
-# 2. 快捷方式（OneDrive 兼容路径）
-result = request("/api/shortcut", data=b"{}", headers={"Content-Type": "application/json"})
-print("快捷方式：", result)
-lnk = pathlib.Path(result.get("path", ""))
-if lnk.is_file():
-    lnk.unlink()
+# 2. 快捷方式（OneDrive 兼容路径）——不覆盖用户已有的桌面快捷方式
+desktop_lnk = pathlib.Path.home() / "Desktop" / "FormatKit.lnk"
+if desktop_lnk.is_file():
+    print("快捷方式：已存在同名快捷方式，跳过以免覆盖")
+else:
+    result = request("/api/shortcut", data=b"{}", headers={"Content-Type": "application/json"})
+    print("快捷方式：", result)
+    lnk = pathlib.Path(result.get("path", ""))
+    if lnk.is_file():
+        lnk.unlink()
 
 # 3. 中文 PDF 文本层 + 字体子集体积
 md = WORK / "cn.md"

@@ -348,6 +348,69 @@ class ConversionTest(unittest.TestCase):
         self.assertFalse(source.exists())
         self.assertTrue((self.outputs / job["output_name"]).is_file())
 
+    def test_image_applies_exif_orientation(self) -> None:
+        from PIL import Image
+
+        import pymupdf
+
+        photo = self.fixtures / "rotated.jpg"
+        image = Image.new("RGB", (160, 60), "red")
+        exif = image.getexif()
+        exif[0x0112] = 6  # 需要顺时针旋转 90°
+        image.save(photo, exif=exif)
+
+        job = self._convert(photo, "pdf")
+        self.assertEqual(job["status"], "done", job["error"])
+        document = pymupdf.open(self.outputs / job["output_name"])
+        try:
+            rect = document[0].rect
+        finally:
+            document.close()
+        self.assertGreater(rect.height, rect.width, f"方向未应用：{rect}")
+
+    def test_multiframe_tiff_keeps_all_frames(self) -> None:
+        from PIL import Image
+
+        import pymupdf
+
+        tiff = self.fixtures / "frames.tiff"
+        first = Image.new("RGB", (80, 80), "blue")
+        second = Image.new("RGB", (80, 80), "green")
+        first.save(tiff, save_all=True, append_images=[second])
+
+        job = self._convert(tiff, "pdf")
+        self.assertEqual(job["status"], "done", job["error"])
+        document = pymupdf.open(self.outputs / job["output_name"])
+        try:
+            pages = document.page_count
+        finally:
+            document.close()
+        self.assertEqual(pages, 2)
+        self.assertTrue(any("多帧" in item for item in job["report"]["warnings"]))
+
+    def test_console_decode_handles_gbk(self) -> None:
+        from lightconvert import _decode_console
+
+        raw = '"WINWORD.EXE","1234","Console","1","50,000 K"\r\n'.encode("gbk")
+        self.assertIn("WINWORD.EXE", _decode_console(raw))
+
+    def test_markdown_media_links_become_relative(self) -> None:
+        from core import _relativize_media
+
+        media = self.outputs / "doc_media"
+        media.mkdir()
+        picture = media / "a.png"
+        picture.write_bytes(b"png")
+        markdown = self.outputs / "doc.md"
+        markdown.write_text(
+            f'![图]({picture})\n<img src="{picture}">\n', encoding="utf-8"
+        )
+        missing = _relativize_media(markdown, media)
+        text = markdown.read_text(encoding="utf-8")
+        self.assertIn("doc_media/a.png", text)
+        self.assertNotIn(str(self.outputs), text)
+        self.assertEqual(missing, [])
+
     def test_prune_keeps_recent_records_only(self) -> None:
         from core import Job
 

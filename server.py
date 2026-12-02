@@ -127,13 +127,15 @@ class FormatKitHandler(BaseHTTPRequestHandler):
             query = parse_qs(parsed.query)
             supplied = query.get("token", [""])[0]
             if not hmac.compare_digest(
-            supplied.encode("utf-8", "replace"), self.server.token.encode("utf-8")
-        ):
+                supplied.encode("utf-8", "replace"),
+                self.server.token.encode("utf-8"),
+            ):
                 self._json({"error": "下载令牌无效"}, HTTPStatus.UNAUTHORIZED)
                 return
             job_id = unquote(parsed.path.rsplit("/", 1)[-1])
-            output = self.server.service.job_output(job_id)
-            if not output:
+            try:
+                output, _name = self.server.service.job_download(job_id)
+            except ValueError:
                 self._json({"error": "产物不存在或尚未完成"}, HTTPStatus.NOT_FOUND)
                 return
             self._serve_file(output)
@@ -165,6 +167,19 @@ class FormatKitHandler(BaseHTTPRequestHandler):
                     str(body.get("id", "")), bool(body.get("delete_output", False))
                 )
                 self._json({"ok": removed})
+                return
+            if parsed.path == "/api/uploads/delete":
+                body = self._read_json()
+                removed = self.server.service.delete_upload(str(body.get("id", "")))
+                self._json({"ok": removed})
+                return
+            if parsed.path == "/api/uploads/clear":
+                removed = self.server.service.clear_uploads()
+                self._json({"ok": True, "removed": removed})
+                return
+            if parsed.path == "/api/shutdown":
+                self._json({"ok": True})
+                threading.Thread(target=self.server.shutdown, daemon=True).start()
                 return
             if parsed.path == "/api/jobs/cancel":
                 body = self._read_json()

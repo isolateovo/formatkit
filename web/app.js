@@ -19,6 +19,7 @@ const elements = {
   fileList: document.querySelector("#file-list"),
   fileCount: document.querySelector("#file-count"),
   clearFiles: document.querySelector("#clear-files"),
+  exitButton: document.querySelector("#exit-button"),
   targetPicker: document.querySelector("#target-picker"),
   startButton: document.querySelector("#start-button"),
   openOutput: document.querySelector("#open-output"),
@@ -518,7 +519,7 @@ function renderJobs() {
     const download = done ? `
       <a class="mini-button"
         href="/api/download/${encodeURIComponent(job.id)}?token=${encodeURIComponent(state.token)}">
-        下载产物
+        ${job.has_media ? "下载 Markdown 包" : "下载产物"}
       </a>
     ` : "";
     const report = job.report?.fidelity || job.report?.warnings?.length ? `
@@ -653,16 +654,45 @@ elements.targetPicker.addEventListener("click", (event) => {
   if (button) setTarget(button.dataset.target);
 });
 
-elements.fileList.addEventListener("click", (event) => {
+elements.fileList.addEventListener("click", async (event) => {
   const button = event.target.closest("button[data-remove]");
   if (!button) return;
+  try {
+    await api("/api/uploads/delete", {
+      method: "POST",
+      body: JSON.stringify({ id: button.dataset.remove }),
+    });
+  } catch (error) {
+    showToast(error.message, true);
+    return;
+  }
   state.files = state.files.filter((file) => file.id !== button.dataset.remove);
   renderFiles();
 });
 
-elements.clearFiles.addEventListener("click", () => {
+elements.clearFiles.addEventListener("click", async () => {
+  try {
+    await api("/api/uploads/clear", { method: "POST", body: "{}" });
+  } catch (error) {
+    showToast(error.message, true);
+    return;
+  }
   state.files = [];
   renderFiles();
+});
+
+elements.exitButton.addEventListener("click", async () => {
+  if (!window.confirm("退出 FormatKit？正在进行的转换会被中断。")) return;
+  try {
+    await api("/api/shutdown", { method: "POST", body: "{}" });
+  } catch (error) {
+    // 服务已关闭时请求本身可能失败，忽略
+  }
+  state.jobs = [];
+  renderJobs();
+  document.body.innerHTML =
+    '<main style="max-width:520px;margin:16vh auto;font-family:system-ui,sans-serif;line-height:1.7">'
+    + '<h2>FormatKit 已退出</h2><p>可以关闭这个页面了。再次使用请双击 FormatKit.exe。</p></main>';
 });
 
 elements.startButton.addEventListener("click", startConversion);
