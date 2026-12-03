@@ -1,5 +1,11 @@
 # FormatKit
 
+[![CI](https://github.com/isolateovo/formatkit/actions/workflows/ci.yml/badge.svg)](https://github.com/isolateovo/formatkit/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/isolateovo/formatkit)](https://github.com/isolateovo/formatkit/releases/latest)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
+> 安全问题请按 [SECURITY.md](SECURITY.md) 私密报告，不要发公开 Issue。
+
 本机运行的格式转换工具：浏览器界面、拖文件即转、转换全程不上传。
 解压即用，不需要装 Python；PDF 与文档互转不依赖任何外部程序，
 Office（Word/Excel/PPT）→ PDF 优先调用本机 Office/WPS，没有时可安装引擎包。

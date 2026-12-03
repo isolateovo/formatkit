@@ -1,0 +1,79 @@
+name: Bug 报告
+description: 转换失败、界面异常或打包版无法启动
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请先确认你用的是最新 Release，并整包解压（不要只把 exe 拖出来）。
+        安全问题请按 SECURITY.md 走私密漏洞报告，不要发在这里。
+
+  - type: input
+    id: version
+    attributes:
+      label: FormatKit 版本
+      placeholder: 例如 0.2.2（界面右下角或 Release 页）
+    validations:
+      required: true
+
+  - type: input
+    id: windows
+    attributes:
+      label: Windows 版本
+      placeholder: 例如 Windows 11 23H2
+    validations:
+      required: true
+
+  - type: dropdown
+    id: package
+    attributes:
+      label: 使用的安装包
+      options:
+        - lite
+        - full
+        - 另外装了引擎包
+        - 从源码运行
+    validations:
+      required: true
+
+  - type: dropdown
+    id: route
+    attributes:
+      label: 转换方向
+      options:
+        - PDF → Word
+        - PDF → Excel
+        - PDF → Markdown / TXT
+        - Word / Excel / PPT → PDF
+        - Markdown / HTML / TXT → PDF / DOCX
+        - 图片 → PDF
+        - 其它 / 不确定
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 拖入什么文件（大小、页数、是否有图片/表格）
+        2. 选择什么目标格式
+        3. 点了开始转换
+        4. 然后发生了什么
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望结果 vs 实际结果
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 报错信息 / 截图（可选）
+      description: 界面上红色报错原文、任务说明里的“警告”，或 %TEMP%\FormatKit-startup.log
+    validations:
+      required: false
