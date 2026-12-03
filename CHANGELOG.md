@@ -1,4 +1,39 @@
-﻿# 更新日志
+# 更新日志
+
+## 0.2.3
+
+- 依赖升级并通过发布门禁（冒烟 + 39 项 QA）：Pillow 13、pdf2docx 0.5.13、openpyxl 3.1.5+、beautifulsoup4 4.15+、pywin32 312+
+- CI 升级：`actions/checkout` v7、`actions/setup-python` v7
+- 仓库配套：SECURITY / CONTRIBUTING、Dependabot、Bug Issue 模板、README 徽章；`main` 禁止删除与 force push
+- Release 说明模板：下载指引、SmartScreen、哈希校验
+
+## 0.2.2
+
+- 启动日志兼容非 UTF-8 控制台（修复 CI 冒烟里 cp1252 导致的启动崩溃）
+- 引擎目录写入 `VERSION.txt`（LibreOffice/Pandoc 构建版本），便于回溯
+- 不再依赖已废弃的 `cgi`：改为流式 multipart 解析，200MB 文件不整段进内存，兼容 Python 3.13
+- 离线导入引擎包改为后台执行，界面显示导入进度，不再假死
+- PDF 预检改为非阻塞：上传即后台预热，接口立即返回 pending，界面自动轮询
+- PDF→Word 接入 pdf2docx 逐页日志，进度为真实解析进度
+- 上传与任务记录回收：保留最近 200 条，闲置上传 6 小时后清理，支持「移除记录」
+- 桌面快捷方式、窗口与网页图标换成随包的 `FormatKit.ico`
+- 修复发布链路：build.ps1 缺少 `-Repo` 时直接报错，release.yml 补装构建依赖
+- 删除运行中任务改为拒绝；取消 Story 排版与 PDF→Word 能真正中断
+- 提交转换不再在 HTTP 线程里等预检；记录裁掉时同步回收上传副本
+- 在线下载引擎包强制要求 SHA256 清单；Windows 保留设备名不再写出异常文件
+- multipart 中途异常清理半截临时文件，字段超过 1 MB 直接报错
+- COM 看门狗拿不到 Hwnd 时按进程名差集兜底；超时环境变量为空回退 120 秒
+- Markdown 图片改为相对路径；带图 Markdown 下载时打包成 zip
+- 图片转换应用 EXIF 方向，多帧 TIFF/动图每帧一页并给出提示
+- tasklist 按系统代码页解码（修复中文 Windows 下 PID 兜底失效）
+- 引擎包安装改为加锁 + 备份回滚，失败不再破坏旧版本
+- 新增「退出程序」按钮、待转文件删除/清空接口；混合扫描页与部分预检会给出提示
+- 上传显示百分比进度；下载支持 Range；引擎包下载可断点续传
+- HTML/Markdown 引用本地图片时给出「不会自动打包」警告
+- 构建前强制依赖自检；Release 流水线增加打包产物冒烟 + QA 矩阵门禁
+- multipart 边界按 CRLF 匹配、读超时 60 秒、boundary 限 70 字符；Range 的 `bytes=-` 返回 416
+- 删除任务连带清理 `_media` 与打包 zip；失败任务清理半截媒体目录
+- 引擎包哈希写入 config，`pack_base` 只允许环境变量覆盖；requirements 补 beautifulsoup4；`.cmd` 改 CRLF
 
 ## 0.2.1
 
@@ -13,32 +48,6 @@
 - 失败任务自动清理占位/半成品；启动时清理三天前的临时目录
 - 上传改为逐文件提交，避免多文件整批超过 500MB 被拒；界面显示「正在添加 2/5」
 - Story 排版按真实页数回报进度；任务产出为空时判失败而不是显示完成
-- 不再依赖已废弃的 `cgi`：改为流式 multipart 解析，200MB 文件不整段进内存，兼容 Python 3.13
-- 离线导入引擎包改为后台执行，界面显示导入进度，不再假死
-- PDF 预检改为非阻塞：上传即后台预热，接口立即返回 pending，界面自动轮询（500 页 PDF 首次请求 0 ms）
-- PDF→Word 接入 pdf2docx 的逐页日志，进度从 30 走到 100 为真实解析进度
-- 上传与任务记录增加回收：只保留最近 200 条，闲置上传 6 小时后清理，界面支持「移除记录」
-- 桌面快捷方式、窗口与网页图标换成随包的 FormatKit.ico（README 已注明素材出处）
-- 修复发布链路：build.ps1 在缺少 -Repo 时直接报错，release.yml 补装 requirements-build.txt
-- 删除运行中任务改为拒绝（409 语义），取消 Story 排版与 PDF→Word 能真正中断
-- 提交转换不再在 HTTP 线程里等预检；记录裁掉时同步回收上传副本
-- 在线下载引擎包强制要求 SHA256 清单；Windows 保留设备名不再写出诡异的输出
-- multipart 解析中途异常会清理半截临时文件，字段超过 1 MB 直接报错
-- COM 看门狗在拿不到 Hwnd 时，按进程名枚举「启动前后新增的 PID」兜底
-- Markdown 图片改为相对路径；带图 Markdown 下载时打包成 zip
-- 图片转换应用 EXIF 方向，多帧 TIFF/动图每帧一页并给出提示
-- tasklist 按系统代码页解码（修复中文 Windows 下 PID 兜底失效）
-- 引擎包安装改为加锁 + 备份回滚，失败不再破坏旧版本
-- 新增「退出程序」按钮、待转文件删除/清空接口；混合扫描页与部分预检会给出提示
-- 上传显示百分比进度；下载支持 Range 断点续传；引擎包下载可续传
-- HTML/Markdown 引用本地图片时给出「不会自动打包」警告
-- 构建前强制依赖自检；Release 流水线增加打包产物冒烟 + QA 矩阵门禁
-- multipart 边界按 CRLF 匹配、读超时 60 秒、boundary 限 70 字符；Range 的 bytes=- 返回 416
-- 删除任务连带清理 _media 与打包 zip；失败任务清理半截媒体目录
-- COM 超时环境变量为空时回退 120 秒；PID 差集排除有可见窗口的 Office
-- 引擎包哈希写入 config，pack_base 只允许环境变量覆盖；requirements 补 beautifulsoup4；.cmd 改 CRLF
-- 启动日志兼容非 UTF-8 控制台（修复 CI 冒烟里 cp1252 导致启动崩溃）
-- 引擎目录写入 VERSION.txt（LibreOffice/Pandoc 构建版本），便于回溯
 - 新增取消任务：排队任务立即取消，运行中的任务在页边界/子进程检查点停止并清理半成品
 - 版本号统一为 0.2.1；README 体积描述修正，并补充「安装与副作用」说明
 
@@ -51,7 +60,7 @@
 - Office → PDF 支持直接调用本机 Office/WPS（COM），速度更快、保真更高，且不需要额外体积
 - 不装 Pandoc 时，DOCX / Markdown / HTML 互转改用内置解析器，功能不再依赖外部引擎
 - 中文 PDF 只嵌入用到的字形子集，单页产物从约 3.5 MB 降到几十 KB
-- 转换并发从 2 提升到「一半 CPU 核心」，PDF 预检结果缓存，长文档 PDF→Word 在源码运行时启用多进程解析
+- 转换并发从 2 提升到「一半 CPU 核心」，PDF 预检结果缓存
 - 输出目录优先落在程序旁，不可写时自动退到「文档」目录
 - 新增「创建桌面快捷方式」按钮
 - 固定构建脚本：`-Mode lite|full`、`-Repo`、`-Version`，自动生成 SHA256 校验
