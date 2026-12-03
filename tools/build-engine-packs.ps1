@@ -66,6 +66,13 @@ try {
   if (-not (Test-Path -LiteralPath (Join-Path $programDir "soffice.exe"))) {
     throw "LibreOffice 压缩包缺少 soffice.exe"
   }
+  $loInfo = (Get-Item -LiteralPath (Join-Path $programDir "soffice.exe")).VersionInfo
+  @(
+    "LibreOffice engine"
+    "ProductVersion: $($loInfo.ProductVersion)"
+    "FileVersion:    $($loInfo.FileVersion)"
+    "BuiltAt:        $((Get-Date).ToString('yyyy-MM-dd HH:mm:ss'))"
+  ) | Set-Content -LiteralPath (Join-Path $loStage "VERSION.txt") -Encoding UTF8
   $loZip = Join-Path $ReleaseDir "engines-libreoffice-win64.zip"
   New-Zip -Source $loStage -Destination $loZip
   Write-Host ("LibreOffice 引擎包：{0}（{1} MB）" -f $loZip, [math]::Round((Get-Item $loZip).Length / 1MB, 1))
@@ -95,6 +102,14 @@ try {
       Copy-Item -LiteralPath $file -Destination (Join-Path $staging2 "Pandoc") -Force
     }
   }
+  $pandocInfo = (Get-Item -LiteralPath (Join-Path $staging2 "Pandoc\pandoc.exe")).VersionInfo
+  @(
+    "Pandoc engine"
+    "ProductVersion: $($pandocInfo.ProductVersion)"
+    "FileVersion:    $($pandocInfo.FileVersion)"
+    "VersionLine:    $((& (Join-Path $staging2 "Pandoc\pandoc.exe") --version 2>$null | Select-Object -First 1))"
+    "BuiltAt:        $((Get-Date).ToString('yyyy-MM-dd HH:mm:ss'))"
+  ) | Set-Content -LiteralPath (Join-Path $staging2 "Pandoc\VERSION.txt") -Encoding UTF8
   $pandocZip = Join-Path $ReleaseDir "engines-pandoc-win64.zip"
   New-Zip -Source (Join-Path $staging2 "Pandoc") -Destination $pandocZip
   Write-Host ("Pandoc 引擎包：{0}（{1} MB）" -f $pandocZip, [math]::Round((Get-Item $pandocZip).Length / 1MB, 1))

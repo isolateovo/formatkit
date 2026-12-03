@@ -191,6 +191,14 @@ if ($Mode -eq "full") {
     }
   }
 
+  $loInfo = (Get-Item -LiteralPath (Join-Path $loDestination "program\soffice.exe")).VersionInfo
+  @(
+    "LibreOffice engine"
+    "ProductVersion: $($loInfo.ProductVersion)"
+    "FileVersion:    $($loInfo.FileVersion)"
+    "BuiltAt:        $((Get-Date).ToString('yyyy-MM-dd HH:mm:ss'))"
+  ) | Set-Content -LiteralPath (Join-Path $loDestination "VERSION.txt") -Encoding UTF8
+
   $pandocSource = $env:FORMATKIT_PANDOC_DIR
   if (-not $pandocSource) {
     $pandocCandidates = @(
@@ -212,6 +220,14 @@ if ($Mode -eq "full") {
       Copy-Item -LiteralPath $sourceFile -Destination $pandocDestination -Force
     }
   }
+  $pandocInfo = (Get-Item -LiteralPath (Join-Path $pandocDestination "pandoc.exe")).VersionInfo
+  @(
+    "Pandoc engine"
+    "ProductVersion: $($pandocInfo.ProductVersion)"
+    "FileVersion:    $($pandocInfo.FileVersion)"
+    "VersionLine:    $((& (Join-Path $pandocDestination "pandoc.exe") --version 2>$null | Select-Object -First 1))"
+    "BuiltAt:        $((Get-Date).ToString('yyyy-MM-dd HH:mm:ss'))"
+  ) | Set-Content -LiteralPath (Join-Path $pandocDestination "VERSION.txt") -Encoding UTF8
 }
 else {
   $note = @"

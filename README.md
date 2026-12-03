@@ -123,6 +123,7 @@ PDF 不保存 Word 的段落结构，PDF→Word 是按版面重建，不承诺 1
 ### 联网与隐私
 
 - 只有两个动作会联网：下载增强引擎包、下载它的 `SHA256SUMS-engines.txt` 校验清单。
+- 引擎目录里的 `VERSION.txt` 记录构建时的 LibreOffice/Pandoc 版本，便于回溯。
 - 在线下载**必须**有校验值：构建时会把 `SHA256SUMS-engines.txt` 写进 `FormatKit.config.json`，
   下载后优先用包内校验值比对；包内没有该引擎时才回退到发布页清单。
 - 发布 Release 时仍要上传 `SHA256SUMS-engines.txt`；漏传只影响「包内没有记录」的旧引擎。

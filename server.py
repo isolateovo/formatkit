@@ -483,6 +483,26 @@ class FormatKitHandler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
 
+def _safe_print(message: str) -> None:
+    """CI/重定向到 cp1252 文件时，直接 print 中文会抛 UnicodeEncodeError。"""
+    stream = sys.stdout
+    if stream is None:
+        return
+    try:
+        print(message, flush=True)
+        return
+    except (UnicodeEncodeError, OSError):
+        pass
+    buffer = getattr(stream, "buffer", None)
+    if buffer is None:
+        return
+    try:
+        buffer.write((message + "\n").encode("utf-8", "replace"))
+        buffer.flush()
+    except OSError:
+        pass
+
+
 def run_server(
     host: str = "127.0.0.1",
     port: int = 0,
@@ -494,9 +514,8 @@ def run_server(
     web_dir = app_web_dir()
     server = FormatKitServer((host, port), service, token, web_dir)
     address = f"http://{host}:{server.server_port}/?token={quote(token)}"
-    if sys.stdout is not None:
-        print(f"FormatKit 已启动：{address}", flush=True)
-        print(f"输出目录：{service.output_dir}", flush=True)
+    _safe_print(f"FormatKit 已启动：{address}")
+    _safe_print(f"输出目录：{service.output_dir}")
     if open_browser:
         threading.Timer(0.4, lambda: webbrowser.open(address)).start()
     try:

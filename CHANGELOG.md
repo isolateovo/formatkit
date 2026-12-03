@@ -37,6 +37,8 @@
 - 删除任务连带清理 _media 与打包 zip；失败任务清理半截媒体目录
 - COM 超时环境变量为空时回退 120 秒；PID 差集排除有可见窗口的 Office
 - 引擎包哈希写入 config，pack_base 只允许环境变量覆盖；requirements 补 beautifulsoup4；.cmd 改 CRLF
+- 启动日志兼容非 UTF-8 控制台（修复 CI 冒烟里 cp1252 导致启动崩溃）
+- 引擎目录写入 VERSION.txt（LibreOffice/Pandoc 构建版本），便于回溯
 - 新增取消任务：排队任务立即取消，运行中的任务在页边界/子进程检查点停止并清理半成品
 - 版本号统一为 0.2.1；README 体积描述修正，并补充「安装与副作用」说明
 
