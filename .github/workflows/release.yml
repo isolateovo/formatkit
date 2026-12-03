@@ -80,6 +80,24 @@ jobs:
           name: FormatKit v${{ steps.version.outputs.value }}
           draft: false
           generate_release_notes: true
+          body: |
+            ## FormatKit v${{ steps.version.outputs.value }}
+
+            本地优先的 Windows 格式转换工具，解压即用，文件全程不出本机。
+
+            ### 下载哪个
+            - 大多数人：`FormatKit-${{ steps.version.outputs.value }}-lite-win64.zip`
+            - 没有 Office/WPS：`FormatKit-${{ steps.version.outputs.value }}-full-win64.zip`
+            - 精简包补能力：`engines-libreoffice-win64.zip` / `engines-pandoc-win64.zip`
+
+            ### 开始使用
+            1. 下载后**整包解压**（不要只把 exe 拖出来）
+            2. 双击 `FormatKit.exe`，浏览器会自动打开
+            3. 首次运行若遇 SmartScreen：点「更多信息 → 仍要运行」
+            4. 想固定到桌面：双击 `安装到桌面.cmd`
+
+            下载后请用同目录的 `SHA256SUMS-*.txt` 核对哈希。
+            详细说明与副作用见 [README](https://github.com/${{ github.repository }}#readme)。
           files: |
             release/*.zip
             release/SHA256SUMS-*.txt
