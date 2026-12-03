@@ -9,4 +9,4 @@ markdownify>=0.13,<2
 markdown>=3.6,<4
 beautifulsoup4>=4.15.0,<5
 fonttools>=4.40,<5
-pywin32>=306; sys_platform == "win32"
+pywin32>=312; sys_platform == "win32"
