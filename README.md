@@ -175,18 +175,22 @@ PDF 不保存 Word 的段落结构，PDF→Word 是按版面重建，不承诺 1
 
 ## 小黑盒小程序（工坊版）
 
-除了桌面版，还有一个跑在小黑盒客户端里的轻量伴生小程序（源码在 [`miniapp/`](miniapp/)）：
+桌面版之外还有一个跑在小黑盒客户端里的小程序，**已上线 0.1.4**，源码在 [`miniapp/`](miniapp/)。
 
-共 11 个本地工具，全部在客户端本机完成，不联网、不上传：
+入口：小黑盒 PC 客户端「我的电脑」→ 往下滚点「小程序工坊」；手机端在小程序工坊里搜 FormatKit。
 
-- 图片：图片 → PDF（原尺寸 / A4）、PNG/JPG/WebP 互转与按最长边压缩
+11 个工具，全部在客户端本机完成，不联网、不上传：
+
+- 图片：图片 → PDF（原尺寸 / A4）、PNG/JPG/WebP 互转与按最长边压缩；手机端可从文件或**系统相册**选图
 - Word：Word → Markdown、Word → HTML、Markdown → Word
 - PDF：PDF → Markdown、PDF → 图片、合并、按页码范围拆页
-- 表格：Excel → CSV　　- 文本：Markdown / TXT → HTML
+- 表格：Excel → CSV　　文本：Markdown / TXT → HTML
 - PDF → Word / Excel、Office → PDF 这类需要本地引擎的重能力，仍然由桌面版完成
-- 只声明 `filesystem` 与 `clipboard` 两项权限，没有申请网络权限
 
-小程序 ID：`01a24f5d-4df3-7321-97c5-c6bb8e2bfa0d`。开发和提审说明见 [`miniapp/README.md`](miniapp/README.md)。
+权限只声明 `filesystem`、`clipboard`、`media` 三项，不申请网络权限。
+相册选择只有 android / ios / ohos 客户端支持，要求客户端 ≥ 1.3.398；PC 端会自动隐藏该入口。
+
+小程序 ID：`01a24f5d-4df3-7321-97c5-c6bb8e2bfa0d`。开发、保存降级策略与已知限制见 [`miniapp/README.md`](miniapp/README.md)。
 
 ## 从源码运行
 
