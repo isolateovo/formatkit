@@ -98,33 +98,56 @@ export async function pdfToMarkdown(file) {
   };
 }
 
+/** 单边像素上限：超过这个尺寸 webview 的 canvas 会直接抛错 */
+const MAX_CANVAS_SIDE = 8192;
+
 export async function pdfToImages(file, options = {}) {
-  const scale = options.scale || 2;
+  const requestedScale = options.scale || 2;
+  const onProgress = typeof options.onProgress === 'function' ? options.onProgress : null;
+  const signal = options.signal;
+
   const bytes = await file.readBytes();
   const { doc, dispose } = await openDocument(bytes);
   const totalPages = doc.numPages;
   const baseName = file.name.replace(/\.pdf$/i, '');
   const entries = [];
 
-  for (let index = 1; index <= totalPages; index += 1) {
-    const page = await doc.getPage(index);
-    const viewport = page.getViewport({ scale });
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.ceil(viewport.width);
-    canvas.height = Math.ceil(viewport.height);
-    const context = canvas.getContext('2d');
-    context.fillStyle = '#ffffff';
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    await page.render({ canvas, canvasContext: context, viewport }).promise;
-    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
-    entries.push({
-      name: `${baseName}-${String(index).padStart(2, '0')}.png`,
-      bytes: new Uint8Array(await blob.arrayBuffer()),
-    });
-    page.cleanup();
+  try {
+    for (let index = 1; index <= totalPages; index += 1) {
+      if (signal?.aborted) {
+        throw Object.assign(new Error('已取消'), { code: 'CANCELLED' });
+      }
+      onProgress?.(index - 1, totalPages);
+
+      const page = await doc.getPage(index);
+      const base = page.getViewport({ scale: 1 });
+      const longest = Math.max(base.width, base.height) || 1;
+      const scale = Math.max(0.1, Math.min(requestedScale, MAX_CANVAS_SIDE / longest));
+      const viewport = page.getViewport({ scale });
+
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.ceil(viewport.width);
+      canvas.height = Math.ceil(viewport.height);
+      const context = canvas.getContext('2d');
+      context.fillStyle = '#ffffff';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      await page.render({ canvas, canvasContext: context, viewport }).promise;
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+      entries.push({
+        name: `${baseName}-${String(index).padStart(2, '0')}.png`,
+        bytes: new Uint8Array(await blob.arrayBuffer()),
+      });
+
+      // 主动释放 canvas 与页面资源，避免长文档累积占用
+      page.cleanup();
+      canvas.width = 0;
+      canvas.height = 0;
+    }
+    onProgress?.(totalPages, totalPages);
+  } finally {
+    await dispose();
   }
 
-  await dispose();
   return { entries, pages: totalPages };
 }
 
@@ -158,6 +181,16 @@ export function parsePageRanges(text, totalPages) {
     ranges.push([start, end]);
   }
   if (ranges.length === 0) throw new Error('请填写要拆出的页码，例如 1-3,5');
+
+  // 重叠区间会产出重复页，通常是笔误，直接拦下
+  const sorted = [...ranges].sort((a, b) => a[0] - b[0]);
+  for (let i = 1; i < sorted.length; i += 1) {
+    if (sorted[i][0] <= sorted[i - 1][1]) {
+      throw new Error(
+        `页码区间有重叠：${sorted[i - 1][0]}-${sorted[i - 1][1]} 与 ${sorted[i][0]}-${sorted[i][1]}`,
+      );
+    }
+  }
   return ranges;
 }
 

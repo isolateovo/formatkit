@@ -26,19 +26,32 @@ function concatBytes(chunks) {
   return out;
 }
 
+// 大多数 webview 的 canvas 单边上限在 16384 附近，超过会直接抛错
+const MAX_CANVAS_SIDE = 12000;
+
 async function imageToJpeg(bitmap) {
+  let width = bitmap.width;
+  let height = bitmap.height;
+  const longest = Math.max(width, height);
+  if (longest > MAX_CANVAS_SIDE) {
+    const ratio = MAX_CANVAS_SIDE / longest;
+    width = Math.max(1, Math.round(width * ratio));
+    height = Math.max(1, Math.round(height * ratio));
+  }
+
   const canvas = document.createElement('canvas');
-  canvas.width = bitmap.width;
-  canvas.height = bitmap.height;
+  canvas.width = width;
+  canvas.height = height;
   const context = canvas.getContext('2d');
   context.fillStyle = '#ffffff';
   context.fillRect(0, 0, canvas.width, canvas.height);
-  context.drawImage(bitmap, 0, 0);
+  context.imageSmoothingQuality = 'high';
+  context.drawImage(bitmap, 0, 0, width, height);
   const blob = await new Promise((resolve) =>
     canvas.toBlob(resolve, 'image/jpeg', 0.92),
   );
   const data = new Uint8Array(await blob.arrayBuffer());
-  return { data, width: bitmap.width, height: bitmap.height };
+  return { data, width, height };
 }
 
 /**
@@ -114,9 +127,10 @@ export function buildPdf(images, options = {}) {
   objects.forEach((body, index) => {
     const id = index + 1;
     const header = utf8(`${id} 0 obj\n`);
+    // 偏移要指向 "N 0 obj" 的第一个字节（header 之前），否则严格解析器会报损坏
+    offsets.push(length);
     chunks.push(header);
     length += header.length;
-    offsets.push(length);
 
     if (typeof body === 'string') {
       const payload = utf8(`${body}\nendobj\n`);
@@ -178,6 +192,34 @@ turndown.addRule('tableCellBreak', {
   },
 });
 
+// turndown 默认把 table 拍平成普通文本，缺少 GFM 的表头分隔行。
+// 这里直接读 DOM 重建表格：第一行当表头，紧跟一行 |---|---|。
+turndown.addRule('table', {
+  filter: 'table',
+  replacement(content, node) {
+    if (!node || typeof node.querySelectorAll !== 'function') return content;
+    const rows = Array.from(node.querySelectorAll('tr'));
+    if (rows.length === 0) return content;
+
+    const readRow = (row) =>
+      Array.from(row.children).map((cell) =>
+        (cell.textContent || '').replace(/\s+/g, ' ').trim(),
+      );
+
+    const matrix = rows.map(readRow);
+    const columns = Math.max(...matrix.map((cells) => cells.length), 1);
+    const pad = (cells) => {
+      const copy = [...cells];
+      while (copy.length < columns) copy.push('');
+      return `| ${copy.join(' | ')} |`;
+    };
+
+    const [head, ...body] = matrix;
+    const separator = `| ${Array.from({ length: columns }, () => '---').join(' | ')} |`;
+    return `\n\n${[pad(head), separator, ...body.map(pad)].join('\n')}\n\n`;
+  },
+});
+
 const IMAGE_TOKEN = '\u0000IMG\u0000';
 
 turndown.addRule('skipImages', {
@@ -190,8 +232,13 @@ turndown.addRule('skipImages', {
 export async function docxToHtml(file) {
   const bytes = await file.readBytes();
   const result = await mammoth.convertToHtml({ arrayBuffer: bytes.buffer });
-  const images = result.messages.filter((message) => message.type === 'error').length;
-  return { html: result.value, warnings: images };
+  const errorCount = result.messages.filter((message) => message.type === 'error').length;
+  return { html: result.value, warnings: errorCount };
+}
+
+/** 把 HTML 转成 Markdown（表格会补 GFM 表头分隔行） */
+export function htmlToMarkdown(html) {
+  return turndown.turndown(html);
 }
 
 export async function docxToMarkdown(file) {

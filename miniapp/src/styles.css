@@ -309,6 +309,23 @@ button.copy {
   flex: none;
 }
 
+/* 窄屏（小屏手机 / 分栏窗口）下结果区改为纵向，避免文件名和按钮挤行 */
+@media (max-width: 420px) {
+  .result {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .result-main {
+    width: 100%;
+  }
+
+  .result-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
+
 button.copy-text {
   appearance: none;
   border: 1px solid var(--border);

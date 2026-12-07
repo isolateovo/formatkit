@@ -5,7 +5,12 @@ import {
   detectPlatform,
   isMobilePlatform,
   pickFilesWithFallback,
+  safeName,
+  TIMEOUTS,
 } from './src/save.js';
+
+TIMEOUTS.user = 120; // 单测里别真等三分钟
+TIMEOUTS.io = 120;
 
 let failures = 0;
 const check = (label, ok, detail = '') => {
@@ -178,6 +183,89 @@ function makeSdk({ saveFile, pickDirectory, sandbox, pickFiles }) {
     code = error.code;
   }
   check('全部失败抛出禁用码', code === 'METHOD_FORBIDDEN' && calls === 3, `${code}/${calls}`);
+}
+
+/* ---------- 真实错误不降级 / 超时 / 文件名 ---------- */
+{
+  let downgraded = false;
+  const sdk = makeSdk({
+    saveFile: async () => {
+      throw Object.assign(new Error('磁盘已满'), { code: 'ENOSPC' });
+    },
+    pickDirectory: async () => {
+      downgraded = true;
+      throw forbidden();
+    },
+  });
+  let code = '';
+  try {
+    await saveOutput(sdk, { name: 'disk.pdf', bytes });
+  } catch (error) {
+    code = error.code;
+  }
+  check('磁盘满等真实错误直接抛出、不降级', code === 'ENOSPC' && !downgraded, `${code}/${downgraded}`);
+}
+
+{
+  let downgraded = false;
+  const sdk = makeSdk({
+    saveFile: async () => {
+      throw Object.assign(new Error('同名文件已存在'), { code: 'FILE_ALREADY_EXISTS' });
+    },
+    pickDirectory: async () => {
+      downgraded = true;
+      throw forbidden();
+    },
+  });
+  let code = '';
+  try {
+    await saveOutput(sdk, { name: 'dup.pdf', bytes });
+  } catch (error) {
+    code = error.code;
+  }
+  check('同名文件错误不降级', code === 'FILE_ALREADY_EXISTS' && !downgraded, code);
+}
+
+{
+  // 宿主永不 settle：必须靠超时脱身，且不继续降级
+  const never = new Promise(() => {});
+  let downgraded = false;
+  const sdk = makeSdk({
+    saveFile: () => never,
+    pickDirectory: async () => {
+      downgraded = true;
+      throw forbidden();
+    },
+  });
+  const started = Date.now();
+  let code = '';
+  try {
+    await saveOutput(sdk, { name: 'hang.pdf', bytes });
+  } catch (error) {
+    code = error.code;
+  }
+  const waited = Math.round((Date.now() - started) / 1000);
+  check('宿主挂起时超时返回且不降级', code === 'TIMEOUT' && !downgraded, `${code}/${waited}s`);
+}
+
+{
+  const never = new Promise(() => {});
+  const sdk = makeSdk({ pickFiles: () => never });
+  let code = '';
+  try {
+    await pickFilesWithFallback(sdk, { multiple: true });
+  } catch (error) {
+    code = error.code;
+  }
+  check('文件选择器挂起时超时', code === 'TIMEOUT', code);
+}
+
+{
+  check('保留名 CON 被改写', safeName('CON.pdf') === 'CON_file.pdf', safeName('CON.pdf'));
+  check('保留名 nul 被改写', safeName('nul') === 'nul_file', safeName('nul'));
+  const longName = safeName(`${'x'.repeat(200)}.docx`);
+  check('超长名保留扩展名', longName.endsWith('.docx') && longName.length <= 106, `${longName.length} 字符`);
+  check('普通名不变', safeName('报告 final.pdf') === '报告 final.pdf', safeName('报告 final.pdf'));
 }
 
 console.log(failures === 0 ? '\n全部通过' : `\n失败 ${failures} 项`);

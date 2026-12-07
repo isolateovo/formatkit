@@ -47,12 +47,31 @@ function setStatus(text, tone = '') {
   statusEl.dataset.tone = tone;
 }
 
+const BUSY_WATCHDOG_MS = 200000;
+let busyTimer = null;
+
+function renderBusy() {
+  for (const button of document.querySelectorAll('button.run')) {
+    button.disabled = busy;
+    button.setAttribute('aria-busy', String(busy));
+  }
+}
+
 function setBusy(value) {
   busy = value;
-  for (const button of document.querySelectorAll('button.run')) {
-    button.disabled = value;
-    button.setAttribute('aria-busy', String(value));
+  clearTimeout(busyTimer);
+
+  if (value) {
+    // 兜底：某些客户端会既不 resolve 也不 reject，没有看门狗会永远卡在忙碌态
+    busyTimer = setTimeout(() => {
+      if (!busy) return;
+      busy = false;
+      renderBusy();
+      reportError('这一步超时了，已恢复操作，可以重试');
+    }, BUSY_WATCHDOG_MS);
   }
+
+  renderBusy();
 }
 
 function clearPreview() {
@@ -72,7 +91,7 @@ function renderPreview(images) {
   const max = mobile ? 6 : 9;
   const shown = images.slice(0, max);
   for (const image of shown) {
-    const url = URL.createObjectURL(new Blob([image.bytes], { type: 'image/png' }));
+    const url = URL.createObjectURL(new Blob([image.bytes], { type: image.mime || 'image/png' }));
     previewUrls.push(url);
     const figure = document.createElement('figure');
     const img = document.createElement('img');
@@ -207,17 +226,15 @@ const tools = {
     setStatus(`正在处理 ${files.length} 张图片…`);
     const results = await convertImages(files, { format, maxSide });
     const saved = results.reduce((sum, item) => sum + (item.originalBytes - item.bytes.length), 0);
-    const isPng = format === 'png';
+    const mime =
+      format === 'png' ? 'image/png' : format === 'webp' ? 'image/webp' : 'image/jpeg';
+    const previewable = results.map((item) => ({ ...item, mime }));
 
     if (results.length === 1) {
-      showResult(results[0].name, results[0].bytes, {
-        images: isPng ? results : [],
-      });
+      showResult(results[0].name, results[0].bytes, { images: previewable });
     } else {
       const zip = zipStore(results.map((item) => ({ name: item.name, bytes: item.bytes })));
-      showResult(`图片转换 ${results.length} 张.zip`, zip, {
-        images: isPng ? results : [],
-      });
+      showResult(`图片转换 ${results.length} 张.zip`, zip, { images: previewable });
     }
     const detail =
       saved > 0
@@ -282,7 +299,13 @@ const tools = {
     const [file] = await pickFiles({ accept: ['.pdf'] });
     const scale = mobile ? 1.5 : 2;
     setStatus('正在渲染页面…');
-    const { entries, pages } = await pdfToImages(file, { scale });
+    const { entries, pages } = await pdfToImages(file, {
+      scale,
+      onProgress: (done, total) => {
+        if (done === 0) return;
+        setStatus(`正在渲染第 ${done} / ${total} 页…`);
+      },
+    });
     const zip = zipStore(entries);
     showResult(`${file.name.replace(/\.pdf$/i, '')}-图片.zip`, zip, {
       images: entries.map((entry) => ({ name: entry.name, bytes: entry.bytes })),
@@ -402,6 +425,9 @@ for (const tab of tabs) {
 const brandIcon = document.querySelector('[data-testid="brand-icon"]');
 if (brandIcon) brandIcon.src = iconUrl;
 
+const versionEl = document.querySelector('[data-testid="app-version"]');
+if (versionEl) versionEl.textContent = __APP_VERSION__;
+
 if (mobile && mobileBanner) {
   mobileBanner.textContent =
     '手机端可用全部转换；保存若提示不支持，长按预览图可存到相册，文本类可点「复制文本」。';
@@ -410,10 +436,8 @@ if (mobile && mobileBanner) {
 document.body.dataset.platform = platform;
 
 function syncNavigationBar() {
-  const dark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-  hbSDK.viewport
-    .setNavigationBarStyle({ foregroundStyle: dark ? 'light' : 'dark' })
-    .catch(() => {});
+  // 小程序界面固定是深色，导航栏始终用浅色文字，不跟随系统主题
+  hbSDK.viewport.setNavigationBarStyle({ foregroundStyle: 'light' }).catch(() => {});
 }
 
 syncNavigationBar();
