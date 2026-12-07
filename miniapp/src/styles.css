@@ -194,7 +194,8 @@ body {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 8px 10px;
   margin-top: 12px;
 }
 
@@ -217,6 +218,10 @@ body {
   font-size: 12.5px;
 }
 
+button.run {
+  white-space: nowrap;
+}
+
 button.run,
 button.save,
 button.copy {
@@ -230,6 +235,16 @@ button.copy {
   background: var(--accent);
   color: #fff;
   transition: opacity 0.15s ease, transform 0.05s ease;
+}
+
+button.run.album {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+
+button.run.album[hidden] {
+  display: none;
 }
 
 button.run:disabled,
@@ -310,6 +325,28 @@ button.copy {
 }
 
 /* 窄屏（小屏手机 / 分栏窗口）下结果区改为纵向，避免文件名和按钮挤行 */
+.tool-buttons {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
+@media (max-width: 460px) {
+  .tool-actions .field {
+    flex: 1 1 auto;
+    margin-right: 0;
+  }
+
+  .tool-buttons {
+    flex: 1 1 100%;
+    margin-left: 0;
+  }
+
+  .tool-buttons button.run {
+    flex: 1 1 0;
+  }
+}
+
 @media (max-width: 420px) {
   .result {
     flex-direction: column;

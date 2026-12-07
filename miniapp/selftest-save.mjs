@@ -7,6 +7,9 @@ import {
   pickFilesWithFallback,
   safeName,
   TIMEOUTS,
+  mediaItemToFile,
+  pickFromAlbum,
+  canPickFromAlbum,
 } from './src/save.js';
 
 TIMEOUTS.user = 120; // 单测里别真等三分钟
@@ -22,7 +25,7 @@ const bytes = new Uint8Array([1, 2, 3]);
 const forbidden = () => Object.assign(new Error('not supported'), { code: 'METHOD_FORBIDDEN' });
 const cancelled = () => Object.assign(new Error('cancel'), { code: 'FILE_PICKER_CANCELLED' });
 
-function makeSdk({ saveFile, pickDirectory, sandbox, pickFiles }) {
+function makeSdk({ saveFile, pickDirectory, sandbox, pickFiles, media }) {
   return {
     files: {
       saveFile: saveFile || (async () => { throw forbidden(); }),
@@ -31,6 +34,7 @@ function makeSdk({ saveFile, pickDirectory, sandbox, pickFiles }) {
       pickFiles: pickFiles || (async () => { throw forbidden(); }),
     },
     device: { setClipboard: async ({ text }) => { makeSdk.lastText = text; } },
+    media,
     environment: { getInfoSync: () => ({ system: 'android' }) },
   };
 }
@@ -266,6 +270,59 @@ function makeSdk({ saveFile, pickDirectory, sandbox, pickFiles }) {
   const longName = safeName(`${'x'.repeat(200)}.docx`);
   check('超长名保留扩展名', longName.endsWith('.docx') && longName.length <= 106, `${longName.length} 字符`);
   check('普通名不变', safeName('报告 final.pdf') === '报告 final.pdf', safeName('报告 final.pdf'));
+}
+
+/* ---------- 相册选择 ---------- */
+{
+  const items = [
+    { type: 'image', mimeType: 'image/jpeg', file: { name: 'IMG_0001.HEIC', readBytes: async () => bytes } },
+    { type: 'image', mimeType: 'image/png', file: { name: '', readBytes: async () => bytes } },
+    { type: 'video', mimeType: 'video/mp4', file: { name: 'clip.mp4', readBytes: async () => bytes } },
+  ];
+  const sdk = makeSdk({ media: { pick: async () => items } });
+  const files = await pickFromAlbum(sdk, { maxCount: 5 });
+  check('相册过滤掉视频', files.length === 2, String(files.length));
+  check('保留原有文件名', files[0].name === 'IMG_0001.HEIC', files[0].name);
+  check('无文件名时按 MIME 生成', /\.png$/.test(files[1].name), files[1].name);
+}
+
+{
+  const sdk = makeSdk({ media: { pick: async () => [] } });
+  let code = '';
+  try {
+    await pickFromAlbum(sdk, {});
+  } catch (error) {
+    code = error.code;
+  }
+  check('相册取消不报错退出', code === 'FILE_PICKER_CANCELLED', code);
+}
+
+{
+  const sdk = makeSdk({ media: { pick: async () => { throw forbidden(); } } });
+  let code = '';
+  try {
+    await pickFromAlbum(sdk, {});
+  } catch (error) {
+    code = error.code;
+  }
+  check('客户端拒绝时透传禁用码', code === 'METHOD_FORBIDDEN', code);
+
+  let missing = '';
+  try {
+    await pickFromAlbum(makeSdk({}), {});
+  } catch (error) {
+    missing = error.code;
+  }
+  check('没有 media 模块时给 MEDIA_UNSUPPORTED', missing === 'MEDIA_UNSUPPORTED', missing);
+}
+
+{
+  check('canPickFromAlbum 能探测能力', canPickFromAlbum(makeSdk({ media: { pick: async () => [] } })));
+  check('无 media 模块时判定不支持', !canPickFromAlbum(makeSdk({})));
+  const file = mediaItemToFile({ mimeType: 'image/webp', file: { name: 'x', readBytes: async () => bytes } }, 2);
+  check('未知扩展名补正确后缀', file.name.endsWith('.webp'), file.name);
+  const bytesBack = await file.readBytes();
+  check('readBytes 透传', bytesBack.length === 3);
 }
 
 console.log(failures === 0 ? '\n全部通过' : `\n失败 ${failures} 项`);

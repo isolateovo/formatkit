@@ -192,6 +192,62 @@ export async function pickFilesWithFallback(sdk, options) {
   throw lastError || Object.assign(new Error('无法打开文件选择器'), { code: 'METHOD_FORBIDDEN' });
 }
 
+const MIME_EXT = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+  'image/bmp': 'bmp',
+  'image/heic': 'heic',
+  'image/heif': 'heif',
+  'image/avif': 'avif',
+};
+
+/**
+ * 把 media.pick() 返回的媒体项包装成和 FileHandle 一样的最小接口，
+ * 这样上层转换代码不用区分「文件」和「相册」来源。
+ */
+export function mediaItemToFile(item, index = 0) {
+  const mime = String(item?.mimeType || '');
+  const ext = MIME_EXT[mime] || (mime.split('/')[1] || 'jpg').replace('jpeg', 'jpg');
+  const rawName = String(item?.file?.name || '');
+  const hasExt = /\.[a-z0-9]{1,5}$/i.test(rawName);
+  const name = hasExt ? rawName : `相册图片-${Date.now()}-${index + 1}.${ext}`;
+  return {
+    name,
+    readBytes: () => item.file.readBytes(),
+  };
+}
+
+/**
+ * 从系统相册选择图片。
+ * 只有 android / ios / ohos 客户端实现了 media.pick，PC 端会抛 METHOD_FORBIDDEN。
+ */
+export async function pickFromAlbum(sdk, options = {}) {
+  if (!canPickFromAlbum(sdk)) {
+    throw Object.assign(new Error('这个客户端不支持从相册选择'), { code: 'MEDIA_UNSUPPORTED' });
+  }
+  const maxCount = Math.min(20, Math.max(1, options.maxCount || 1));
+  const items = await withTimeout(
+    sdk.media.pick({ source: 'album', mediaType: 'image', maxCount }),
+    TIMEOUTS.user,
+    '打开相册',
+  );
+
+  if (!items || items.length === 0) {
+    throw Object.assign(new Error('没有选中照片'), { code: 'FILE_PICKER_CANCELLED' });
+  }
+
+  return items
+    .filter((item) => (item?.type ? item.type === 'image' : true))
+    .map((item, index) => mediaItemToFile(item, index));
+}
+
+/** 当前客户端是否可能支持相册选择（能力探测，不代表一定成功） */
+export function canPickFromAlbum(sdk) {
+  return typeof sdk?.media?.pick === 'function';
+}
+
 /** 判断当前系统，用于给手机端更贴合的提示 */
 export function detectPlatform(sdk) {
   try {

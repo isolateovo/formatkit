@@ -13,11 +13,13 @@ import { mergePdfs, pdfToImages, pdfToMarkdown, splitPdf } from './pdf-tools.js'
 import { convertImages, markdownToDocx, spreadsheetToCsv } from './more-tools.js';
 import { zipStore } from './zip.js';
 import {
+  canPickFromAlbum,
   copyText,
   detectPlatform,
   isMobilePlatform,
   isUnsupported,
   pickFilesWithFallback,
+  pickFromAlbum,
   saveOutput,
 } from './save.js';
 
@@ -37,6 +39,10 @@ const mobileBanner = document.querySelector('[data-testid="mobile-banner"]');
 const platformOverride = new URLSearchParams(location.search).get('platform');
 const platform = platformOverride || detectPlatform(hbSDK);
 const mobile = isMobilePlatform(platform);
+// 相册选择只有 android / ios / ohos 客户端支持，PC 端不显示入口
+const albumSupported = mobile && canPickFromAlbum(hbSDK);
+// 本次点击的来源：文件选择器 or 系统相册
+let pendingSource = 'files';
 
 let pending = null;
 let busy = false;
@@ -137,6 +143,9 @@ function describeError(error) {
   if (code === 'FILE_PICKER_CANCELLED') return '已取消选择';
   if (code === 'NO_TEXT_LAYER') return '这份 PDF 没有文字层，可能是扫描件；可改用「PDF → 图片」';
   if (code === 'PDF_ENGINE_UNAVAILABLE') return 'PDF 引擎加载失败，请更新客户端后重试';
+  if (code === 'MEDIA_UNSUPPORTED' || (isUnsupported(error) && pendingSource === 'album')) {
+    return '这个客户端不支持从相册选择，请改用「选择文件」';
+  }
   if (code === 'NO_SAVE_PATH') {
     return mobile
       ? '当前客户端没有可用的保存位置；可长按图片保存，或复制文本'
@@ -153,6 +162,9 @@ function describeError(error) {
 }
 
 async function pickFiles(options) {
+  if (pendingSource === 'album') {
+    return pickFromAlbum(hbSDK, { maxCount: options.multiple ? 20 : 1 });
+  }
   return pickFilesWithFallback(hbSDK, options);
 }
 
@@ -365,9 +377,12 @@ const tools = {
 };
 
 document.addEventListener('click', async (event) => {
+  const albumButton = event.target.closest('button[data-album]');
   const runButton = event.target.closest('button[data-run]');
-  if (runButton && !busy) {
-    const tool = runButton.dataset.run;
+
+  if ((albumButton || runButton) && !busy) {
+    const tool = (albumButton || runButton).dataset.album || (albumButton || runButton).dataset.run;
+    pendingSource = albumButton ? 'album' : 'files';
     clearResult();
     setBusy(true);
     try {
@@ -376,6 +391,7 @@ document.addEventListener('click', async (event) => {
       console.error(error);
       reportError(describeError(error));
     } finally {
+      pendingSource = 'files';
       setBusy(false);
     }
     return;
@@ -427,6 +443,11 @@ if (brandIcon) brandIcon.src = iconUrl;
 
 const versionEl = document.querySelector('[data-testid="app-version"]');
 if (versionEl) versionEl.textContent = __APP_VERSION__;
+
+// PC 端没有 media.pick，隐藏相册入口
+for (const button of document.querySelectorAll('button[data-album]')) {
+  button.hidden = !albumSupported;
+}
 
 if (mobile && mobileBanner) {
   mobileBanner.textContent =

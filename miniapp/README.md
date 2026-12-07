@@ -11,7 +11,8 @@ FormatKit 桌面工具的伴生小程序：把**能在客户端本地跑完**的
 
 | 分类 | 能力 |
 |---|---|
-| 图片 | 图片 → PDF（原尺寸 / A4）、PNG/JPG/WebP 互转、按最长边压缩、批量打包 |
+| 图片 | 图片 → PDF（原尺寸 / A4）、PNG/JPG/WebP 互转、按最长边压缩、批量打包；
+  手机端可从文件或**系统相册**选图 |
 | Word | Word → Markdown、Word → HTML、Markdown → Word(.docx) |
 | PDF | PDF → Markdown（按页提取文字层）、PDF → PNG 图片、合并、按页码范围拆分 |
 | 表格 | Excel(.xlsx/.xls) → CSV（多工作表打包 zip） |
@@ -60,10 +61,14 @@ assets/               icon-200.png、cover-510x272.png
 
 ## 权限
 
-只声明两项，都不需要平台审批：
+三项，都不需要平台审批：
 
 - `filesystem`：用户主动选文件、保存转换结果
 - `clipboard`：复制电脑版下载地址
+- `media`：在手机端从系统相册选图（`media.pick`）。
+
+相册入口只在 android / ios / ohos 显示，PC 端没有 `media.pick`，会自动隐藏该按钮。
+客户端要求见官方文档：android / ios ≥ 1.3.398，ohos ≥ 1.3.396。
 
 **没有**声明 `network`：不做任何网络请求，转换全在本机完成。
 

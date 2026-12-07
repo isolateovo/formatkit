@@ -1,6 +1,6 @@
 {
   "name": "formatkit-miniapp",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "private": true,
   "type": "module",
   "heybox": {
@@ -29,6 +29,9 @@
         "enabled": true
       },
       "clipboard": {
+        "enabled": true
+      },
+      "media": {
         "enabled": true
       }
     },
