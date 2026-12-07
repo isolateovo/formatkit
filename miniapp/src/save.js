@@ -96,6 +96,35 @@ export async function copyText(sdk, text) {
   return { length: text.length };
 }
 
+/**
+ * 打开文件选择器，并对 accept / multiple 做降级重试。
+ * 有些客户端不认扩展名过滤或多选，直接抛禁用码；这里逐个退回更宽松的参数。
+ * 用户主动取消时立刻停止，不再弹第二次选择器。
+ */
+export async function pickFilesWithFallback(sdk, options) {
+  const attempts = [
+    options,
+    { ...options, accept: undefined },
+    { ...options, multiple: false, accept: undefined },
+  ];
+  let lastError = null;
+
+  for (const attempt of attempts) {
+    try {
+      const files = await sdk.files.pickFiles(attempt);
+      if (files && files.length > 0) return files;
+      throw Object.assign(new Error('没有选中文件'), { code: 'FILE_PICKER_CANCELLED' });
+    } catch (error) {
+      const code = error?.code || error?.name || '';
+      if (code === 'FILE_PICKER_CANCELLED') throw error;
+      if (!isUnsupported(error)) throw error;
+      lastError = error;
+    }
+  }
+
+  throw lastError || Object.assign(new Error('无法打开文件选择器'), { code: 'METHOD_FORBIDDEN' });
+}
+
 /** 判断当前系统，用于给手机端更贴合的提示 */
 export function detectPlatform(sdk) {
   try {

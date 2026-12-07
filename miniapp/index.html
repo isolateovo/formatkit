@@ -28,6 +28,22 @@
           </p>
           <p class="banner" data-testid="mobile-banner" hidden></p>
 
+          <p class="status" data-testid="status" role="status" aria-live="polite"></p>
+
+          <div class="result" data-testid="result" hidden>
+            <div class="result-main">
+              <strong data-testid="result-name"></strong>
+              <span data-testid="result-meta"></span>
+            </div>
+            <div class="result-actions">
+              <button type="button" class="save" data-testid="save-button">保存文件</button>
+              <button type="button" class="copy-text" data-testid="copy-text-button" hidden>复制文本</button>
+            </div>
+          </div>
+
+          <p class="preview-hint" data-testid="preview-hint" hidden></p>
+          <div class="preview" data-testid="preview" hidden></div>
+
           <ul class="tools">
             <li class="tool" data-tool="image-pdf">
               <div class="tool-head">
@@ -201,22 +217,7 @@
             </li>
           </ul>
 
-          <p class="status" data-testid="status" role="status" aria-live="polite"></p>
-
-          <div class="result" data-testid="result" hidden>
-            <div class="result-main">
-              <strong data-testid="result-name"></strong>
-              <span data-testid="result-meta"></span>
-            </div>
-            <div class="result-actions">
-              <button type="button" class="save" data-testid="save-button">保存文件</button>
-              <button type="button" class="copy-text" data-testid="copy-text-button" hidden>复制文本</button>
-            </div>
-          </div>
-
-          <p class="preview-hint" data-testid="preview-hint" hidden></p>
-          <div class="preview" data-testid="preview" hidden></div>
-        </section>
+          </section>
 
         <section class="panel" data-panel="desktop" hidden>
           <h2 class="section-title">电脑版才能做的转换</h2>

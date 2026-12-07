@@ -12,7 +12,14 @@ import {
 import { mergePdfs, pdfToImages, pdfToMarkdown, splitPdf } from './pdf-tools.js';
 import { convertImages, markdownToDocx, spreadsheetToCsv } from './more-tools.js';
 import { zipStore } from './zip.js';
-import { copyText, detectPlatform, isMobilePlatform, isUnsupported, saveOutput } from './save.js';
+import {
+  copyText,
+  detectPlatform,
+  isMobilePlatform,
+  isUnsupported,
+  pickFilesWithFallback,
+  saveOutput,
+} from './save.js';
 
 const REPO_URL = 'github.com/isolateovo/formatkit/releases/latest';
 
@@ -110,6 +117,7 @@ function describeError(error) {
   const code = error?.code || error?.name || '';
   if (code === 'FILE_PICKER_CANCELLED') return '已取消选择';
   if (code === 'NO_TEXT_LAYER') return '这份 PDF 没有文字层，可能是扫描件；可改用「PDF → 图片」';
+  if (code === 'PDF_ENGINE_UNAVAILABLE') return 'PDF 引擎加载失败，请更新客户端后重试';
   if (code === 'NO_SAVE_PATH') {
     return mobile
       ? '当前客户端没有可用的保存位置；可长按图片保存，或复制文本'
@@ -126,11 +134,12 @@ function describeError(error) {
 }
 
 async function pickFiles(options) {
-  const files = await hbSDK.files.pickFiles(options);
-  if (!files || files.length === 0) {
-    throw Object.assign(new Error('没有选中文件'), { code: 'FILE_PICKER_CANCELLED' });
-  }
-  return files;
+  return pickFilesWithFallback(hbSDK, options);
+}
+
+function reportError(text) {
+  setStatus(text, 'error');
+  hbSDK.ui.showToast({ message: text.slice(0, 60), status: 'error' }).catch(() => {});
 }
 
 async function savePicked() {
@@ -152,7 +161,7 @@ async function savePicked() {
     hbSDK.ui.showToast({ message: '已保存', status: 'success' }).catch(() => {});
   } catch (error) {
     console.error(error);
-    setStatus(describeError(error), 'error');
+    reportError(describeError(error));
   } finally {
     saveButton.disabled = false;
   }
@@ -166,7 +175,7 @@ async function copyPickedText() {
     hbSDK.ui.showToast({ message: '已复制', status: 'success' }).catch(() => {});
   } catch (error) {
     console.error(error);
-    setStatus(describeError(error), 'error');
+    reportError(describeError(error));
   }
 }
 
@@ -296,7 +305,7 @@ const tools = {
     const input = document.querySelector('input[data-for="pdf-split"]');
     const rangeText = (input?.value || '').trim();
     if (!rangeText) {
-      setStatus('请先填写页码，例如 1-3,5', 'error');
+      reportError('请先填写页码，例如 1-3,5');
       input?.focus();
       return;
     }
@@ -342,7 +351,7 @@ document.addEventListener('click', async (event) => {
       await tools[tool]();
     } catch (error) {
       console.error(error);
-      setStatus(describeError(error), 'error');
+      reportError(describeError(error));
     } finally {
       setBusy(false);
     }

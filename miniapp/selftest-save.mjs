@@ -1,7 +1,11 @@
-/**
- * 保存降级链的单测：用假 SDK 模拟「客户端不支持」的各种组合。
- */
-import { saveOutput, copyText, isUnsupported, detectPlatform, isMobilePlatform } from './src/save.js';
+import {
+  saveOutput,
+  copyText,
+  isUnsupported,
+  detectPlatform,
+  isMobilePlatform,
+  pickFilesWithFallback,
+} from './src/save.js';
 
 let failures = 0;
 const check = (label, ok, detail = '') => {
@@ -11,30 +15,31 @@ const check = (label, ok, detail = '') => {
 
 const bytes = new Uint8Array([1, 2, 3]);
 const forbidden = () => Object.assign(new Error('not supported'), { code: 'METHOD_FORBIDDEN' });
+const cancelled = () => Object.assign(new Error('cancel'), { code: 'FILE_PICKER_CANCELLED' });
 
-function makeSdk({ saveFile, pickDirectory, sandbox }) {
+function makeSdk({ saveFile, pickDirectory, sandbox, pickFiles }) {
   return {
     files: {
       saveFile: saveFile || (async () => { throw forbidden(); }),
       pickDirectory: pickDirectory || (async () => { throw forbidden(); }),
       sandbox: sandbox || { directory: () => ({ create: async () => { throw forbidden(); } }) },
+      pickFiles: pickFiles || (async () => { throw forbidden(); }),
     },
     device: { setClipboard: async ({ text }) => { makeSdk.lastText = text; } },
     environment: { getInfoSync: () => ({ system: 'android' }) },
   };
 }
 
-/* 1. 首选保存对话框 */
+/* ---------- 保存降级链 ---------- */
 {
   const written = {};
   const sdk = makeSdk({
-    saveFile: async ({ suggestedName }) => ({ writeBytes: async (data) => { written.name = suggestedName; written.size = data.length; } }),
+    saveFile: async ({ suggestedName }) => ({ writeBytes: async (d) => { written.name = suggestedName; written.size = d.length; } }),
   });
   const result = await saveOutput(sdk, { name: 'a.pdf', bytes });
   check('优先走保存对话框', result.where === 'save-dialog' && written.name === 'a.pdf', JSON.stringify(result));
 }
 
-/* 2. 保存对话框不支持 → 目录授权 */
 {
   const written = {};
   const sdk = makeSdk({
@@ -48,7 +53,6 @@ function makeSdk({ saveFile, pickDirectory, sandbox }) {
   check('目录写入内容正确', written.size === 3, String(written.size));
 }
 
-/* 3. 两者都不支持 → 沙箱兜底 */
 {
   let sandboxPath = '';
   const sdk = makeSdk({
@@ -63,7 +67,6 @@ function makeSdk({ saveFile, pickDirectory, sandbox }) {
   check('降级到沙箱', result.where === 'sandbox' && sandboxPath === 'exports/c.zip', JSON.stringify(result));
 }
 
-/* 4. 全部失败 → 明确报错 */
 {
   const sdk = makeSdk({});
   let code = '';
@@ -75,36 +78,31 @@ function makeSdk({ saveFile, pickDirectory, sandbox }) {
   check('全失败时报 NO_SAVE_PATH', code === 'NO_SAVE_PATH', code);
 }
 
-/* 5. 用户取消不应触发降级 */
 {
   let downgraded = false;
   const sdk = makeSdk({
-    saveFile: async () => { throw Object.assign(new Error('cancel'), { code: 'FILE_PICKER_CANCELLED' }); },
+    saveFile: async () => { throw cancelled(); },
     pickDirectory: async () => { downgraded = true; throw forbidden(); },
   });
-  let cancelled = false;
+  let hitCancel = false;
   try {
     await saveOutput(sdk, { name: 'e.pdf', bytes });
   } catch (error) {
-    cancelled = error.code === 'FILE_PICKER_CANCELLED';
+    hitCancel = error.code === 'FILE_PICKER_CANCELLED';
   }
-  check('取消会直接抛出且不降级', cancelled && !downgraded);
+  check('取消会直接抛出且不降级', hitCancel && !downgraded);
 }
 
-/* 6. 文件名清洗 */
 {
   let savedName = '';
   const sdk = makeSdk({
-    saveFile: async ({ suggestedName }) => {
-      savedName = suggestedName;
-      return { writeBytes: async () => {} };
-    },
+    saveFile: async ({ suggestedName }) => { savedName = suggestedName; return { writeBytes: async () => {} }; },
   });
   await saveOutput(sdk, { name: 'a/b\\c:d*.pdf', bytes });
   check('非法字符被替换', !/[\\/:*?"<>|]/.test(savedName) && savedName.endsWith('.pdf'), savedName);
 }
 
-/* 7. 文本复制与超长保护 */
+/* ---------- 文本与平台 ---------- */
 {
   const sdk = makeSdk({});
   const short = await copyText(sdk, 'hello');
@@ -116,13 +114,70 @@ function makeSdk({ saveFile, pickDirectory, sandbox }) {
     code = error.code;
   }
   check('超长文本拒绝复制', code === 'TEXT_TOO_LONG', code);
-}
-
-/* 8. 平台识别 */
-{
   check('识别 android', detectPlatform(makeSdk({})) === 'android');
   check('isMobilePlatform', isMobilePlatform('android') && isMobilePlatform('ios') && !isMobilePlatform('windows'));
   check('isUnsupported 识别禁用码', isUnsupported(forbidden()));
+}
+
+/* ---------- 文件选择降级 ---------- */
+{
+  const calls = [];
+  const sdk = makeSdk({
+    pickFiles: async (options) => {
+      calls.push({ accept: options.accept, multiple: options.multiple });
+      if (options.accept) throw forbidden();
+      return [{ name: 'x.png', readBytes: async () => bytes }];
+    },
+  });
+  const files = await pickFilesWithFallback(sdk, { accept: ['.png'], multiple: true });
+  check('accept 不支持时去掉过滤重试', files.length === 1 && calls.length === 2, JSON.stringify(calls));
+}
+
+{
+  const calls = [];
+  const sdk = makeSdk({
+    pickFiles: async (options) => {
+      calls.push({ multiple: options.multiple });
+      if (options.multiple) throw forbidden();
+      return [{ name: 'y.png' }];
+    },
+  });
+  const files = await pickFilesWithFallback(sdk, { accept: ['.png'], multiple: true });
+  check('多选不支持时退回单选', files.length === 1 && calls.length === 3, JSON.stringify(calls));
+}
+
+{
+  let calls = 0;
+  const sdk = makeSdk({
+    pickFiles: async () => {
+      calls += 1;
+      throw cancelled();
+    },
+  });
+  let hitCancel = false;
+  try {
+    await pickFilesWithFallback(sdk, { multiple: true });
+  } catch (error) {
+    hitCancel = error.code === 'FILE_PICKER_CANCELLED';
+  }
+  check('用户取消不重试', hitCancel && calls === 1, String(calls));
+}
+
+{
+  let calls = 0;
+  const sdk = makeSdk({
+    pickFiles: async () => {
+      calls += 1;
+      throw forbidden();
+    },
+  });
+  let code = '';
+  try {
+    await pickFilesWithFallback(sdk, { multiple: true });
+  } catch (error) {
+    code = error.code;
+  }
+  check('全部失败抛出禁用码', code === 'METHOD_FORBIDDEN' && calls === 3, `${code}/${calls}`);
 }
 
 console.log(failures === 0 ? '\n全部通过' : `\n失败 ${failures} 项`);

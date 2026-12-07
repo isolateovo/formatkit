@@ -9,13 +9,33 @@
  */
 
 let pdfjsPromise = null;
+let workerPromise = null;
+
+/**
+ * pdf.js 默认会去 fetch 独立的 .mjs worker 文件，宿主资源服务器取不到，
+ * 于是必然失败。这里改为打包好的 .js chunk，并挂到 globalThis.pdfjsWorker，
+ * 让 pdf.js 直接在主线程解析，不再发起 worker 请求。
+ */
+async function ensurePdfWorker() {
+  if (globalThis.pdfjsWorker) return;
+  if (!workerPromise) {
+    workerPromise = import('./pdf-worker.js').then((module) => {
+      globalThis.pdfjsWorker = module.default || module;
+    });
+  }
+  await workerPromise;
+}
 
 async function loadPdfjs() {
   if (!pdfjsPromise) {
     pdfjsPromise = (async () => {
-      const pdfjs = await import('pdfjs-dist/build/pdf.mjs');
-      const worker = await import('pdfjs-dist/build/pdf.worker.min.mjs?url');
-      pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
+      const [pdfjs] = await Promise.all([import('pdfjs-dist/build/pdf.mjs'), ensurePdfWorker()]).catch(
+        (error) => {
+          const failure = new Error(`PDF 引擎加载失败：${error?.message || error}`);
+          failure.code = 'PDF_ENGINE_UNAVAILABLE';
+          throw failure;
+        },
+      );
       return pdfjs;
     })();
   }
