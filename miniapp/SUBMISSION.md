@@ -6,22 +6,27 @@ FormatKit 格式转换
 
 ## 一句话介绍（简介）
 
-把图片合成 PDF、把 Word 转成 Markdown 或网页，全部在本机完成、不上传文件；
-同时提供 FormatKit 电脑版的下载入口。
+图片转 PDF、PDF 转 Markdown、Word 与 Markdown 互转、Excel 转 CSV、PDF 合并拆分，
+11 个转换工具全部在本机完成、不上传文件；同时提供 FormatKit 电脑版的下载入口。
 
-## 详细说明（版本说明 / 审核说明）
+## 版本说明（0.1.1）
 
-FormatKit 是一个本地优先的格式转换工具，桌面版开源（MIT）：
-https://github.com/isolateovo/formatkit
+首个发布版本，包含 11 个本地转换工具：
 
-工坊版是它的轻量伴生小程序，**不联网、不上传文件**，只做客户端内可以完成的转换：
+1. 图片 → PDF：多选图片，按选择顺序合成，可选原图尺寸或 A4 居中；
+2. 图片互转 / 压缩：PNG、JPG、WebP 互转，可按最长边压缩，支持批量打包；
+3. Word → Markdown：保留标题、列表、表格、加粗；
+4. Word → HTML：单文件网页，自带排版样式；
+5. Markdown → Word：生成 .docx，保留标题层级、列表、代码块、表格；
+6. Markdown / TXT → HTML；
+7. PDF → Markdown：按页提取文字层，扫描件会明确提示没有文字层；
+8. PDF → 图片：每页导出 PNG 并打包为 zip；
+9. PDF 合并：多选 PDF 按顺序拼接；
+10. PDF 拆页：按页码范围拆分并打包为 zip；
+11. Excel → CSV：每个工作表导出一个 CSV，多表时打包为 zip。
 
-1. 图片 → PDF：多选图片，按选择顺序合成 PDF，可选原图尺寸或 A4 居中；
-2. Word（.docx）→ Markdown：保留标题、列表、表格、加粗；
-3. Word（.docx）→ HTML：单文件网页，自带排版样式；
-4. Markdown / TXT → HTML：笔记、说明文档转成可直接分享的网页；
-5. 「电脑版」标签页：说明 PDF→Word、Office→PDF 等重能力由桌面版完成，
-   提供下载地址复制（不含任何下载站、不跳转外部浏览器）。
+「电脑版」页说明 PDF→Word、Office→PDF 等需要本地引擎的重能力由桌面版完成，
+并提供下载页地址的复制按钮（不跳转外部浏览器、不含任何下载站）。
 
 ## 权限用途说明
 
@@ -38,16 +43,23 @@ https://github.com/isolateovo/formatkit
 
 ## 测试说明（供审核人员）
 
-1. 打开小程序，默认在「转换」标签页；
-2. 点「图片 → PDF」的「选择图片」，选 1～3 张 jpg/png，等待生成；
-3. 点「保存文件」，选择保存位置，确认 PDF 可打开；
-4. 点「Word → Markdown」，选一个 .docx，保存后用文本编辑器确认内容；
-5. 切到「电脑版」，点「复制下载地址」，确认剪贴板内容为
-   `github.com/isolateovo/formatkit/releases/latest`；
-6. 切到「关于」，确认版本与开源说明展示正常。
+建议在 **PC 客户端**测试（文件选择与保存依赖客户端实现）：
 
-说明：文件选择与保存依赖客户端实现；若在调试台的 Browser Fake 环境测试，
-这两步会提示「当前客户端不支持文件操作」，请在 PC 客户端中验证。
+1. 打开小程序，默认在「转换」标签页；
+2. 「图片 → PDF」→ 选 1～3 张 jpg/png → 保存，确认 PDF 可打开；
+3. 「图片互转 / 压缩」→ 选 1 张图，格式选 WebP、最长边 1280 → 保存，确认可打开；
+4. 「Word → Markdown」→ 选 .docx → 保存，确认内容完整；
+5. 「Markdown → Word」→ 选 .md → 保存，用 Word 打开确认标题与列表；
+6. 「PDF → Markdown」→ 选一个电子版 PDF → 保存，确认有文字；
+7. 「PDF 合并」→ 选两个 PDF → 保存，确认页数为两者之和；
+8. 「PDF 拆页」→ 页码填 `1-2` → 选 PDF → 保存 zip，解压确认；
+9. 「Excel → CSV」→ 选 .xlsx → 保存，确认可用表格软件打开；
+10. 切到「电脑版」，点「复制下载地址」，确认剪贴板为
+    `github.com/isolateovo/formatkit/releases/latest`；
+11. 切到「关于」，确认版本与开源说明展示正常。
+
+说明：调试台的 Browser Fake 环境不提供通用文件能力，文件选择与保存会提示
+「当前客户端不支持文件操作」，请在 PC 客户端验证。
 
 ## 图标与封面
 

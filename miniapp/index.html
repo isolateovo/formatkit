@@ -48,6 +48,36 @@
               </div>
             </li>
 
+            <li class="tool" data-tool="img-convert">
+              <div class="tool-head">
+                <span class="tool-badge badge-image">图</span>
+                <div>
+                  <h2>图片互转 / 压缩</h2>
+                  <p>PNG、JPG、WebP 互相转换，可选最长边压缩体积，支持批量。</p>
+                </div>
+              </div>
+              <div class="tool-actions">
+                <label class="field">
+                  <span>格式</span>
+                  <select data-for="img-format">
+                    <option value="jpg" selected>JPG</option>
+                    <option value="png">PNG</option>
+                    <option value="webp">WebP</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>最长边</span>
+                  <select data-for="img-maxside">
+                    <option value="0" selected>原尺寸</option>
+                    <option value="1920">1920</option>
+                    <option value="1280">1280</option>
+                    <option value="800">800</option>
+                  </select>
+                </label>
+                <button type="button" class="run" data-run="img-convert">选择图片</button>
+              </div>
+            </li>
+
             <li class="tool" data-tool="docx-md">
               <div class="tool-head">
                 <span class="tool-badge badge-docx">W</span>
@@ -74,6 +104,19 @@
               </div>
             </li>
 
+            <li class="tool" data-tool="md-docx">
+              <div class="tool-head">
+                <span class="tool-badge badge-md">M</span>
+                <div>
+                  <h2>Markdown → Word</h2>
+                  <p>把笔记转成 .docx，保留标题层级、列表、代码块与表格。</p>
+                </div>
+              </div>
+              <div class="tool-actions">
+                <button type="button" class="run" data-run="md-docx">选择 .md</button>
+              </div>
+            </li>
+
             <li class="tool" data-tool="md-html">
               <div class="tool-head">
                 <span class="tool-badge badge-md">M</span>
@@ -84,6 +127,75 @@
               </div>
               <div class="tool-actions">
                 <button type="button" class="run" data-run="md-html">选择 .md / .txt</button>
+              </div>
+            </li>
+
+            <li class="tool" data-tool="pdf-md">
+              <div class="tool-head">
+                <span class="tool-badge badge-pdf">P</span>
+                <div>
+                  <h2>PDF → Markdown</h2>
+                  <p>按页提取文字层；扫描件没有文字层时会明确提示，不会假装成功。</p>
+                </div>
+              </div>
+              <div class="tool-actions">
+                <button type="button" class="run" data-run="pdf-md">选择 .pdf</button>
+              </div>
+            </li>
+
+            <li class="tool" data-tool="pdf-img">
+              <div class="tool-head">
+                <span class="tool-badge badge-pdf">P</span>
+                <div>
+                  <h2>PDF → 图片</h2>
+                  <p>每页导出 PNG，打包成 zip 下载，适合做预览图或贴进文档。</p>
+                </div>
+              </div>
+              <div class="tool-actions">
+                <button type="button" class="run" data-run="pdf-img">选择 .pdf</button>
+              </div>
+            </li>
+
+            <li class="tool" data-tool="pdf-merge">
+              <div class="tool-head">
+                <span class="tool-badge badge-pdf">P</span>
+                <div>
+                  <h2>PDF 合并</h2>
+                  <p>多选 PDF，按选择顺序拼成一份。</p>
+                </div>
+              </div>
+              <div class="tool-actions">
+                <button type="button" class="run" data-run="pdf-merge">选择多个 PDF</button>
+              </div>
+            </li>
+
+            <li class="tool" data-tool="pdf-split">
+              <div class="tool-head">
+                <span class="tool-badge badge-pdf">P</span>
+                <div>
+                  <h2>PDF 拆页</h2>
+                  <p>按页码范围拆成多个 PDF，结果打包成 zip。</p>
+                </div>
+              </div>
+              <div class="tool-actions">
+                <label class="field">
+                  <span>页码</span>
+                  <input class="range-input" data-for="pdf-split" type="text" inputmode="numeric" placeholder="1-3,5" />
+                </label>
+                <button type="button" class="run" data-run="pdf-split">选择 .pdf</button>
+              </div>
+            </li>
+
+            <li class="tool" data-tool="sheet-csv">
+              <div class="tool-head">
+                <span class="tool-badge badge-xlsx">X</span>
+                <div>
+                  <h2>Excel → CSV</h2>
+                  <p>把 .xlsx / .xls 的每个工作表导出为 CSV；多表时打包成 zip。</p>
+                </div>
+              </div>
+              <div class="tool-actions">
+                <button type="button" class="run" data-run="sheet-csv">选择表格</button>
               </div>
             </li>
           </ul>
@@ -109,9 +221,12 @@
           <ul class="matrix">
             <li><span>PDF → Word</span><em>桌面版</em></li>
             <li><span>PDF → Excel</span><em>桌面版</em></li>
-            <li><span>PDF → Markdown / TXT</span><em>桌面版</em></li>
             <li><span>Word / Excel / PPT → PDF</span><em>桌面版</em></li>
-            <li><span>小图转 PDF、Word 转 Markdown</span><em>本小程序即可</em></li>
+            <li><span>PDF → Markdown / 图片</span><em>本小程序即可</em></li>
+            <li><span>PDF 合并、拆页</span><em>本小程序即可</em></li>
+            <li><span>图片 ↔ PDF、图片互转压缩</span><em>本小程序即可</em></li>
+            <li><span>Word ↔ Markdown / HTML</span><em>本小程序即可</em></li>
+            <li><span>Excel → CSV</span><em>本小程序即可</em></li>
           </ul>
 
           <h2 class="section-title">下载哪个包</h2>

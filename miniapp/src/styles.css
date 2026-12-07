@@ -165,6 +165,31 @@ body {
   color: #6fd07c;
 }
 
+.badge-pdf {
+  background: rgba(240, 173, 78, 0.16);
+  color: #f3b962;
+}
+
+.badge-xlsx {
+  background: rgba(46, 160, 108, 0.18);
+  color: #59c08c;
+}
+
+.field input.range-input {
+  width: 92px;
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 9px;
+  font-size: 12.5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.field input.range-input::placeholder {
+  color: #5d6673;
+}
+
 .tool-actions {
   display: flex;
   align-items: center;

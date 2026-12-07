@@ -9,6 +9,9 @@ import {
   pickImageFiles,
   textToHtml,
 } from './converters.js';
+import { mergePdfs, pdfToImages, pdfToMarkdown, splitPdf } from './pdf-tools.js';
+import { convertImages, markdownToDocx, spreadsheetToCsv } from './more-tools.js';
+import { zipStore } from './zip.js';
 
 const REPO_URL = 'github.com/isolateovo/formatkit/releases/latest';
 
@@ -129,6 +132,106 @@ const tools = {
     const name = `${file.name.replace(/\.[^.]+$/, '')}.html`;
     showResult(name, new TextEncoder().encode(html));
     setStatus('已转换为 HTML，点「保存文件」选择位置', 'ok');
+  },
+
+  'img-convert': async () => {
+    const format = document.querySelector('select[data-for="img-format"]').value;
+    const maxSide = Number(document.querySelector('select[data-for="img-maxside"]').value);
+    setStatus('请选择图片（可多选）…');
+    const files = await pickFiles({
+      accept: ['.jpg', '.jpeg', '.png', '.webp', '.bmp', '.gif'],
+      multiple: true,
+    });
+    setStatus(`正在处理 ${files.length} 张图片…`);
+    const results = await convertImages(files, { format, maxSide });
+    const saved = results.reduce((sum, item) => sum + (item.originalBytes - item.bytes.length), 0);
+
+    if (results.length === 1) {
+      showResult(results[0].name, results[0].bytes);
+    } else {
+      const zip = zipStore(results.map((item) => ({ name: item.name, bytes: item.bytes })));
+      showResult(`图片转换 ${results.length} 张.zip`, zip);
+    }
+    const detail =
+      saved > 0
+        ? `已转换 ${results.length} 张，体积减少约 ${Math.round(saved / 1024)} KB`
+        : `已转换 ${results.length} 张`;
+    setStatus(`${detail}，点「保存文件」选择位置`, 'ok');
+  },
+
+  'md-docx': async () => {
+    setStatus('请选择 Markdown 文件…');
+    const [file] = await pickFiles({ accept: ['.md', '.markdown'] });
+    setStatus('正在生成 Word 文档…');
+    const bytes = await markdownToDocx(file);
+    showResult(`${file.name.replace(/\.[^.]+$/, '')}.docx`, bytes);
+    setStatus('已生成 .docx，点「保存文件」选择位置', 'ok');
+  },
+
+  'pdf-md': async () => {
+    setStatus('请选择 PDF…');
+    const [file] = await pickFiles({ accept: ['.pdf'] });
+    setStatus('正在提取文字层，页数多时需要一点时间…');
+    const result = await pdfToMarkdown(file);
+    showResult(`${file.name.replace(/\.pdf$/i, '')}.md`, new TextEncoder().encode(result.markdown));
+    setStatus(`已提取 ${result.pages} 页文字，点「保存文件」选择位置`, 'ok');
+  },
+
+  'pdf-img': async () => {
+    setStatus('请选择 PDF…');
+    const [file] = await pickFiles({ accept: ['.pdf'] });
+    setStatus('正在渲染页面…');
+    const { entries, pages } = await pdfToImages(file, { scale: 2 });
+    const zip = zipStore(entries);
+    showResult(`${file.name.replace(/\.pdf$/i, '')}-图片.zip`, zip);
+    setStatus(`已导出 ${pages} 页 PNG，点「保存文件」选择位置`, 'ok');
+  },
+
+  'pdf-merge': async () => {
+    setStatus('请选择要合并的 PDF（按选择顺序拼接）…');
+    const files = await pickFiles({ accept: ['.pdf'], multiple: true });
+    if (files.length < 2) throw new Error('至少选择两个 PDF 才能合并');
+    setStatus(`正在合并 ${files.length} 个文件…`);
+    const { bytes, pages } = await mergePdfs(files);
+    showResult('合并结果.pdf', bytes);
+    setStatus(`已合并为 ${pages} 页，点「保存文件」选择位置`, 'ok');
+  },
+
+  'pdf-split': async () => {
+    const input = document.querySelector('input[data-for="pdf-split"]');
+    const rangeText = (input?.value || '').trim();
+    if (!rangeText) {
+      setStatus('请先填写页码，例如 1-3,5', 'error');
+      input?.focus();
+      return;
+    }
+    setStatus('请选择 PDF…');
+    const [file] = await pickFiles({ accept: ['.pdf'] });
+    setStatus('正在拆分…');
+    const { entries, total, ranges } = await splitPdf(file, rangeText);
+    const zip = zipStore(entries);
+    showResult(`${file.name.replace(/\.pdf$/i, '')}-拆分.zip`, zip);
+    setStatus(`已按 ${ranges.length} 段拆出（原文件共 ${total} 页），点「保存文件」选择位置`, 'ok');
+  },
+
+  'sheet-csv': async () => {
+    setStatus('请选择表格文件…');
+    const [file] = await pickFiles({ accept: ['.xlsx', '.xls', '.csv'] });
+    setStatus('正在读取工作表…');
+    const { baseName, sheets, single } = await spreadsheetToCsv(file);
+    if (single) {
+      showResult(`${baseName}.csv`, new TextEncoder().encode(sheets[0].csv));
+      setStatus('已转换为 CSV，点「保存文件」选择位置', 'ok');
+    } else {
+      const zip = zipStore(
+        sheets.map((sheet, index) => ({
+          name: `${baseName}-${String(index + 1).padStart(2, '0')}-${sheet.name.replace(/[\\/:*?"<>|]/g, '_')}.csv`,
+          bytes: new TextEncoder().encode(sheet.csv),
+        })),
+      );
+      showResult(`${baseName}-CSV.zip`, zip);
+      setStatus(`已导出 ${sheets.length} 个工作表，点「保存文件」选择位置`, 'ok');
+    }
   },
 };
 

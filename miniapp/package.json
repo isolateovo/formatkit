@@ -1,6 +1,6 @@
 {
   "name": "formatkit-miniapp",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "heybox": {
@@ -42,9 +42,13 @@
   },
   "dependencies": {
     "@heybox/hb-sdk": "^0.10.1",
+    "docx": "^9.16.2",
     "mammoth": "^1.13.1",
     "marked": "^18.4.0",
-    "turndown": "^7.2.5"
+    "pdf-lib": "^1.17.1",
+    "pdfjs-dist": "^6.5.438",
+    "turndown": "^7.2.5",
+    "xlsx": "^0.18.5"
   },
   "devDependencies": {
     "vite": "^8.0.12"
