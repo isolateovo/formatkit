@@ -26,6 +26,7 @@
           <p class="hint">
             选择文件后在本机直接转换，不上传、不联网。转换完可保存到指定位置。
           </p>
+          <p class="banner" data-testid="mobile-banner" hidden></p>
 
           <ul class="tools">
             <li class="tool" data-tool="image-pdf">
@@ -207,8 +208,14 @@
               <strong data-testid="result-name"></strong>
               <span data-testid="result-meta"></span>
             </div>
-            <button type="button" class="save" data-testid="save-button">保存文件</button>
+            <div class="result-actions">
+              <button type="button" class="save" data-testid="save-button">保存文件</button>
+              <button type="button" class="copy-text" data-testid="copy-text-button" hidden>复制文本</button>
+            </div>
           </div>
+
+          <p class="preview-hint" data-testid="preview-hint" hidden></p>
+          <div class="preview" data-testid="preview" hidden></div>
         </section>
 
         <section class="panel" data-panel="desktop" hidden>

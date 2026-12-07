@@ -12,6 +12,7 @@ import {
 import { mergePdfs, pdfToImages, pdfToMarkdown, splitPdf } from './pdf-tools.js';
 import { convertImages, markdownToDocx, spreadsheetToCsv } from './more-tools.js';
 import { zipStore } from './zip.js';
+import { copyText, detectPlatform, isMobilePlatform, isUnsupported, saveOutput } from './save.js';
 
 const REPO_URL = 'github.com/isolateovo/formatkit/releases/latest';
 
@@ -20,9 +21,19 @@ const resultEl = document.querySelector('[data-testid="result"]');
 const resultName = document.querySelector('[data-testid="result-name"]');
 const resultMeta = document.querySelector('[data-testid="result-meta"]');
 const saveButton = document.querySelector('[data-testid="save-button"]');
+const copyButton = document.querySelector('[data-testid="copy-text-button"]');
+const previewEl = document.querySelector('[data-testid="preview"]');
+const previewHint = document.querySelector('[data-testid="preview-hint"]');
+const mobileBanner = document.querySelector('[data-testid="mobile-banner"]');
+
+// ?platform=android 仅在调试时用于模拟手机形态，线上不传就按真实系统判断
+const platformOverride = new URLSearchParams(location.search).get('platform');
+const platform = platformOverride || detectPlatform(hbSDK);
+const mobile = isMobilePlatform(platform);
 
 let pending = null;
 let busy = false;
+let previewUrls = [];
 
 function setStatus(text, tone = '') {
   statusEl.textContent = text;
@@ -37,8 +48,46 @@ function setBusy(value) {
   }
 }
 
-function showResult(name, bytes) {
-  pending = { name, bytes };
+function clearPreview() {
+  for (const url of previewUrls) URL.revokeObjectURL(url);
+  previewUrls = [];
+  if (previewEl) {
+    previewEl.innerHTML = '';
+    previewEl.hidden = true;
+  }
+  if (previewHint) previewHint.hidden = true;
+}
+
+function renderPreview(images) {
+  clearPreview();
+  if (!previewEl || !images || images.length === 0) return;
+
+  const max = mobile ? 6 : 9;
+  const shown = images.slice(0, max);
+  for (const image of shown) {
+    const url = URL.createObjectURL(new Blob([image.bytes], { type: 'image/png' }));
+    previewUrls.push(url);
+    const figure = document.createElement('figure');
+    const img = document.createElement('img');
+    img.src = url;
+    img.alt = image.name;
+    img.loading = 'lazy';
+    figure.append(img);
+    previewEl.append(figure);
+  }
+  previewEl.hidden = false;
+
+  if (previewHint) {
+    const extra = images.length > shown.length ? `，仅显示前 ${shown.length} 张` : '';
+    previewHint.textContent = mobile
+      ? `长按图片可保存到相册${extra}`
+      : `预览前 ${shown.length} 张${extra}`;
+    previewHint.hidden = false;
+  }
+}
+
+function showResult(name, bytes, extras = {}) {
+  pending = { name, bytes, text: extras.text || null };
   resultName.textContent = name;
   const size =
     bytes.length >= 1024 * 1024
@@ -46,18 +95,31 @@ function showResult(name, bytes) {
       : `${Math.max(1, Math.round(bytes.length / 1024))} KB`;
   resultMeta.textContent = `${size} · 已生成，尚未保存`;
   resultEl.hidden = false;
+
+  if (copyButton) copyButton.hidden = !extras.text;
+  renderPreview(extras.images);
 }
 
 function clearResult() {
   pending = null;
   resultEl.hidden = true;
+  clearPreview();
 }
 
 function describeError(error) {
   const code = error?.code || error?.name || '';
   if (code === 'FILE_PICKER_CANCELLED') return '已取消选择';
-  if (code === 'METHOD_FORBIDDEN' || code === 'METHOD_NOT_FOUND') {
-    return '当前客户端不支持文件操作，请在最新的电脑客户端里使用';
+  if (code === 'NO_TEXT_LAYER') return '这份 PDF 没有文字层，可能是扫描件；可改用「PDF → 图片」';
+  if (code === 'NO_SAVE_PATH') {
+    return mobile
+      ? '当前客户端没有可用的保存位置；可长按图片保存，或复制文本'
+      : '当前客户端没有可用的保存位置，请更新客户端后重试';
+  }
+  if (code === 'TEXT_TOO_LONG') return '内容太长，无法一次复制；请改用保存文件';
+  if (isUnsupported(error)) {
+    return mobile
+      ? '当前客户端版本不支持这个文件操作，请更新客户端；图片可以长按保存'
+      : '当前客户端不支持文件操作，请更新到最新的电脑客户端';
   }
   if (code === 'FILE_ALREADY_EXISTS') return '同名文件已存在，请换个名字保存';
   return error?.message ? `出错了：${error.message}` : '出错了，请重试';
@@ -65,24 +127,46 @@ function describeError(error) {
 
 async function pickFiles(options) {
   const files = await hbSDK.files.pickFiles(options);
-  if (!files || files.length === 0) throw Object.assign(new Error('没有选中文件'), { code: 'FILE_PICKER_CANCELLED' });
+  if (!files || files.length === 0) {
+    throw Object.assign(new Error('没有选中文件'), { code: 'FILE_PICKER_CANCELLED' });
+  }
   return files;
 }
 
 async function savePicked() {
   if (!pending || busy) return;
   saveButton.disabled = true;
+  const name = pending.name;
   try {
-    const target = await hbSDK.files.saveFile({ suggestedName: pending.name });
-    await target.writeBytes(pending.bytes);
-    resultMeta.textContent = '已保存';
-    setStatus('保存完成', 'ok');
-    await hbSDK.ui.showToast({ message: '已保存', status: 'success' }).catch(() => {});
+    const result = await saveOutput(hbSDK, { name, bytes: pending.bytes });
+    if (result.where === 'save-dialog') {
+      resultMeta.textContent = '已保存';
+      setStatus('保存完成', 'ok');
+    } else if (result.where === 'directory') {
+      resultMeta.textContent = `已保存到 ${result.path || '所选目录'}`;
+      setStatus('保存完成', 'ok');
+    } else {
+      resultMeta.textContent = '已存到小程序私有目录';
+      setStatus('当前客户端不支持导出到你的文件夹，已暂存到小程序私有目录', 'error');
+    }
+    hbSDK.ui.showToast({ message: '已保存', status: 'success' }).catch(() => {});
   } catch (error) {
     console.error(error);
     setStatus(describeError(error), 'error');
   } finally {
     saveButton.disabled = false;
+  }
+}
+
+async function copyPickedText() {
+  if (!pending?.text) return;
+  try {
+    await copyText(hbSDK, pending.text);
+    setStatus('已复制到剪贴板，可直接粘贴到笔记或聊天里', 'ok');
+    hbSDK.ui.showToast({ message: '已复制', status: 'success' }).catch(() => {});
+  } catch (error) {
+    console.error(error);
+    setStatus(describeError(error), 'error');
   }
 }
 
@@ -103,37 +187,6 @@ const tools = {
     setStatus(`已合成 ${files.length} 页 PDF，点「保存文件」选择位置`, 'ok');
   },
 
-  'docx-md': async () => {
-    setStatus('请选择 Word 文档…');
-    const [file] = await pickFiles({ accept: ['.docx'] });
-    setStatus('正在解析文档…');
-    const markdown = await docxToMarkdown(file);
-    const name = `${file.name.replace(/\.docx$/i, '')}.md`;
-    showResult(name, new TextEncoder().encode(markdown));
-    setStatus('已转换为 Markdown，点「保存文件」选择位置', 'ok');
-  },
-
-  'docx-html': async () => {
-    setStatus('请选择 Word 文档…');
-    const [file] = await pickFiles({ accept: ['.docx'] });
-    setStatus('正在解析文档…');
-    const { html } = await docxToHtml(file);
-    const name = `${file.name.replace(/\.docx$/i, '')}.html`;
-    showResult(name, new TextEncoder().encode(html));
-    setStatus('已转换为 HTML，点「保存文件」选择位置', 'ok');
-  },
-
-  'md-html': async () => {
-    setStatus('请选择 Markdown 或文本文件…');
-    const [file] = await pickFiles({ accept: ['.md', '.markdown', '.txt'] });
-    setStatus('正在排版…');
-    const isText = /\.txt$/i.test(file.name);
-    const html = isText ? await textToHtml(file) : await markdownToHtml(file);
-    const name = `${file.name.replace(/\.[^.]+$/, '')}.html`;
-    showResult(name, new TextEncoder().encode(html));
-    setStatus('已转换为 HTML，点「保存文件」选择位置', 'ok');
-  },
-
   'img-convert': async () => {
     const format = document.querySelector('select[data-for="img-format"]').value;
     const maxSide = Number(document.querySelector('select[data-for="img-maxside"]').value);
@@ -145,18 +198,43 @@ const tools = {
     setStatus(`正在处理 ${files.length} 张图片…`);
     const results = await convertImages(files, { format, maxSide });
     const saved = results.reduce((sum, item) => sum + (item.originalBytes - item.bytes.length), 0);
+    const isPng = format === 'png';
 
     if (results.length === 1) {
-      showResult(results[0].name, results[0].bytes);
+      showResult(results[0].name, results[0].bytes, {
+        images: isPng ? results : [],
+      });
     } else {
       const zip = zipStore(results.map((item) => ({ name: item.name, bytes: item.bytes })));
-      showResult(`图片转换 ${results.length} 张.zip`, zip);
+      showResult(`图片转换 ${results.length} 张.zip`, zip, {
+        images: isPng ? results : [],
+      });
     }
     const detail =
       saved > 0
         ? `已转换 ${results.length} 张，体积减少约 ${Math.round(saved / 1024)} KB`
         : `已转换 ${results.length} 张`;
     setStatus(`${detail}，点「保存文件」选择位置`, 'ok');
+  },
+
+  'docx-md': async () => {
+    setStatus('请选择 Word 文档…');
+    const [file] = await pickFiles({ accept: ['.docx'] });
+    setStatus('正在解析文档…');
+    const markdown = await docxToMarkdown(file);
+    const name = `${file.name.replace(/\.docx$/i, '')}.md`;
+    showResult(name, new TextEncoder().encode(markdown), { text: markdown });
+    setStatus('已转换为 Markdown，可保存文件或复制文本', 'ok');
+  },
+
+  'docx-html': async () => {
+    setStatus('请选择 Word 文档…');
+    const [file] = await pickFiles({ accept: ['.docx'] });
+    setStatus('正在解析文档…');
+    const { html } = await docxToHtml(file);
+    const name = `${file.name.replace(/\.docx$/i, '')}.html`;
+    showResult(name, new TextEncoder().encode(html), { text: html });
+    setStatus('已转换为 HTML，可保存文件或复制文本', 'ok');
   },
 
   'md-docx': async () => {
@@ -168,23 +246,40 @@ const tools = {
     setStatus('已生成 .docx，点「保存文件」选择位置', 'ok');
   },
 
+  'md-html': async () => {
+    setStatus('请选择 Markdown 或文本文件…');
+    const [file] = await pickFiles({ accept: ['.md', '.markdown', '.txt'] });
+    setStatus('正在排版…');
+    const isText = /\.txt$/i.test(file.name);
+    const html = isText ? await textToHtml(file) : await markdownToHtml(file);
+    const name = `${file.name.replace(/\.[^.]+$/, '')}.html`;
+    showResult(name, new TextEncoder().encode(html), { text: html });
+    setStatus('已转换为 HTML，可保存文件或复制文本', 'ok');
+  },
+
   'pdf-md': async () => {
     setStatus('请选择 PDF…');
     const [file] = await pickFiles({ accept: ['.pdf'] });
     setStatus('正在提取文字层，页数多时需要一点时间…');
     const result = await pdfToMarkdown(file);
-    showResult(`${file.name.replace(/\.pdf$/i, '')}.md`, new TextEncoder().encode(result.markdown));
-    setStatus(`已提取 ${result.pages} 页文字，点「保存文件」选择位置`, 'ok');
+    showResult(`${file.name.replace(/\.pdf$/i, '')}.md`, new TextEncoder().encode(result.markdown), {
+      text: result.markdown,
+    });
+    setStatus(`已提取 ${result.pages} 页文字，可保存或复制`, 'ok');
   },
 
   'pdf-img': async () => {
     setStatus('请选择 PDF…');
     const [file] = await pickFiles({ accept: ['.pdf'] });
+    const scale = mobile ? 1.5 : 2;
     setStatus('正在渲染页面…');
-    const { entries, pages } = await pdfToImages(file, { scale: 2 });
+    const { entries, pages } = await pdfToImages(file, { scale });
     const zip = zipStore(entries);
-    showResult(`${file.name.replace(/\.pdf$/i, '')}-图片.zip`, zip);
-    setStatus(`已导出 ${pages} 页 PNG，点「保存文件」选择位置`, 'ok');
+    showResult(`${file.name.replace(/\.pdf$/i, '')}-图片.zip`, zip, {
+      images: entries.map((entry) => ({ name: entry.name, bytes: entry.bytes })),
+    });
+    const extra = pages > 40 && mobile ? '（页数较多，手机上建议分批处理）' : '';
+    setStatus(`已导出 ${pages} 页 PNG${extra}`, pages > 40 ? 'error' : 'ok');
   },
 
   'pdf-merge': async () => {
@@ -220,8 +315,10 @@ const tools = {
     setStatus('正在读取工作表…');
     const { baseName, sheets, single } = await spreadsheetToCsv(file);
     if (single) {
-      showResult(`${baseName}.csv`, new TextEncoder().encode(sheets[0].csv));
-      setStatus('已转换为 CSV，点「保存文件」选择位置', 'ok');
+      showResult(`${baseName}.csv`, new TextEncoder().encode(sheets[0].csv), {
+        text: sheets[0].csv,
+      });
+      setStatus('已转换为 CSV，可保存或复制', 'ok');
     } else {
       const zip = zipStore(
         sheets.map((sheet, index) => ({
@@ -257,11 +354,16 @@ document.addEventListener('click', async (event) => {
     return;
   }
 
+  if (event.target.closest('[data-testid="copy-text-button"]')) {
+    await copyPickedText();
+    return;
+  }
+
   if (event.target.closest('[data-testid="copy-link"]')) {
     try {
       await hbSDK.device.setClipboard({ text: REPO_URL });
       setStatus('已复制下载地址，在电脑浏览器里粘贴即可', 'ok');
-      await hbSDK.ui.showToast({ message: '已复制', status: 'success' }).catch(() => {});
+      hbSDK.ui.showToast({ message: '已复制', status: 'success' }).catch(() => {});
     } catch (error) {
       console.error(error);
       setStatus('复制失败，请手动记下地址：' + REPO_URL, 'error');
@@ -288,15 +390,22 @@ for (const tab of tabs) {
   });
 }
 
+const brandIcon = document.querySelector('[data-testid="brand-icon"]');
+if (brandIcon) brandIcon.src = iconUrl;
+
+if (mobile && mobileBanner) {
+  mobileBanner.textContent =
+    '手机端可用全部转换；保存若提示不支持，长按预览图可存到相册，文本类可点「复制文本」。';
+  mobileBanner.hidden = false;
+}
+document.body.dataset.platform = platform;
+
 function syncNavigationBar() {
   const dark = window.matchMedia('(prefers-color-scheme: dark)').matches;
   hbSDK.viewport
     .setNavigationBarStyle({ foregroundStyle: dark ? 'light' : 'dark' })
     .catch(() => {});
 }
-
-const brandIcon = document.querySelector('[data-testid="brand-icon"]');
-if (brandIcon) brandIcon.src = iconUrl;
 
 syncNavigationBar();
 setStatus('');

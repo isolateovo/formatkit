@@ -1,0 +1,129 @@
+/**
+ * 保存降级链的单测：用假 SDK 模拟「客户端不支持」的各种组合。
+ */
+import { saveOutput, copyText, isUnsupported, detectPlatform, isMobilePlatform } from './src/save.js';
+
+let failures = 0;
+const check = (label, ok, detail = '') => {
+  if (!ok) failures += 1;
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${label}${detail ? '  ' + detail : ''}`);
+};
+
+const bytes = new Uint8Array([1, 2, 3]);
+const forbidden = () => Object.assign(new Error('not supported'), { code: 'METHOD_FORBIDDEN' });
+
+function makeSdk({ saveFile, pickDirectory, sandbox }) {
+  return {
+    files: {
+      saveFile: saveFile || (async () => { throw forbidden(); }),
+      pickDirectory: pickDirectory || (async () => { throw forbidden(); }),
+      sandbox: sandbox || { directory: () => ({ create: async () => { throw forbidden(); } }) },
+    },
+    device: { setClipboard: async ({ text }) => { makeSdk.lastText = text; } },
+    environment: { getInfoSync: () => ({ system: 'android' }) },
+  };
+}
+
+/* 1. 首选保存对话框 */
+{
+  const written = {};
+  const sdk = makeSdk({
+    saveFile: async ({ suggestedName }) => ({ writeBytes: async (data) => { written.name = suggestedName; written.size = data.length; } }),
+  });
+  const result = await saveOutput(sdk, { name: 'a.pdf', bytes });
+  check('优先走保存对话框', result.where === 'save-dialog' && written.name === 'a.pdf', JSON.stringify(result));
+}
+
+/* 2. 保存对话框不支持 → 目录授权 */
+{
+  const written = {};
+  const sdk = makeSdk({
+    pickDirectory: async () => ({
+      name: '下载',
+      file: (n) => ({ create: async () => {}, writeBytes: async (d) => { written.name = n; written.size = d.length; } }),
+    }),
+  });
+  const result = await saveOutput(sdk, { name: 'b.docx', bytes });
+  check('降级到目录写入', result.where === 'directory' && result.path === '下载', JSON.stringify(result));
+  check('目录写入内容正确', written.size === 3, String(written.size));
+}
+
+/* 3. 两者都不支持 → 沙箱兜底 */
+{
+  let sandboxPath = '';
+  const sdk = makeSdk({
+    sandbox: {
+      directory: (name) => ({
+        create: async () => {},
+        file: (n) => ({ writeBytes: async () => { sandboxPath = `${name}/${n}`; } }),
+      }),
+    },
+  });
+  const result = await saveOutput(sdk, { name: 'c.zip', bytes });
+  check('降级到沙箱', result.where === 'sandbox' && sandboxPath === 'exports/c.zip', JSON.stringify(result));
+}
+
+/* 4. 全部失败 → 明确报错 */
+{
+  const sdk = makeSdk({});
+  let code = '';
+  try {
+    await saveOutput(sdk, { name: 'd.pdf', bytes });
+  } catch (error) {
+    code = error.code;
+  }
+  check('全失败时报 NO_SAVE_PATH', code === 'NO_SAVE_PATH', code);
+}
+
+/* 5. 用户取消不应触发降级 */
+{
+  let downgraded = false;
+  const sdk = makeSdk({
+    saveFile: async () => { throw Object.assign(new Error('cancel'), { code: 'FILE_PICKER_CANCELLED' }); },
+    pickDirectory: async () => { downgraded = true; throw forbidden(); },
+  });
+  let cancelled = false;
+  try {
+    await saveOutput(sdk, { name: 'e.pdf', bytes });
+  } catch (error) {
+    cancelled = error.code === 'FILE_PICKER_CANCELLED';
+  }
+  check('取消会直接抛出且不降级', cancelled && !downgraded);
+}
+
+/* 6. 文件名清洗 */
+{
+  let savedName = '';
+  const sdk = makeSdk({
+    saveFile: async ({ suggestedName }) => {
+      savedName = suggestedName;
+      return { writeBytes: async () => {} };
+    },
+  });
+  await saveOutput(sdk, { name: 'a/b\\c:d*.pdf', bytes });
+  check('非法字符被替换', !/[\\/:*?"<>|]/.test(savedName) && savedName.endsWith('.pdf'), savedName);
+}
+
+/* 7. 文本复制与超长保护 */
+{
+  const sdk = makeSdk({});
+  const short = await copyText(sdk, 'hello');
+  check('短文本复制', short.length === 5);
+  let code = '';
+  try {
+    await copyText(sdk, 'x'.repeat(10001));
+  } catch (error) {
+    code = error.code;
+  }
+  check('超长文本拒绝复制', code === 'TEXT_TOO_LONG', code);
+}
+
+/* 8. 平台识别 */
+{
+  check('识别 android', detectPlatform(makeSdk({})) === 'android');
+  check('isMobilePlatform', isMobilePlatform('android') && isMobilePlatform('ios') && !isMobilePlatform('windows'));
+  check('isUnsupported 识别禁用码', isUnsupported(forbidden()));
+}
+
+console.log(failures === 0 ? '\n全部通过' : `\n失败 ${failures} 项`);
+process.exit(failures === 0 ? 0 : 1);

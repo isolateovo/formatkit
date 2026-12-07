@@ -39,6 +39,21 @@ selftest.mjs          Node 侧自测：zip、页码解析、合并拆分、Excel
 assets/               icon-200.png、cover-510x272.png
 ```
 
+## 保存与跨端策略
+
+不同客户端对文件能力支持差异很大，保存按三层降级，并把真实落点告诉用户：
+
+1. `files.saveFile()` —— 系统保存对话框（理想路径）
+2. `files.pickDirectory({mode:'readwrite'})` 再写入 —— 部分客户端只实现了目录授权
+3. `files.sandbox` 私有目录 —— 一定能写，但用户看不到，作为最后兜底并明确提示
+
+另有两条手机端补充路径：
+
+- **长按保存**：PDF → 图片、图片互转的结果会内联预览，移动端可直接长按存相册
+- **复制文本**：Markdown / HTML / CSV 结果提供「复制文本」按钮（上限 10000 字符）
+
+移动端会自动降低 PDF 渲染倍率（2× → 1.5×），页数超过 40 时给出分批提示。
+
 ## 权限
 
 只声明两项，都不需要平台审批：
@@ -55,17 +70,21 @@ npm install
 npm run dev        # 需先 npx hb-sdk login 并 remote create/bind
 npm run build
 npx hb-sdk remote deploy --release-note "版本说明"
-node selftest.mjs  # 纯 Node 自测，不需要客户端
+node selftest.mjs       # 转换逻辑自测
+node selftest-save.mjs  # 保存降级链自测
 ```
 
 ## 已知限制
 
 - 调试台的 Browser Fake 宿主不提供通用文件能力，`pickFiles` / `saveFile` 会返回
-  `METHOD_FORBIDDEN`；文件选择与保存必须在**真实 PC 客户端**验收。
+  `METHOD_FORBIDDEN`；文件选择与保存必须在**真实客户端**验收。
+- 手机端保存是否成功取决于客户端是否实现 `saveFile` / `pickDirectory`；
+  都不支持时会降到小程序私有目录，并提示改用长按保存或复制文本。
 - PDF → Markdown 只对**有文字层**的 PDF 有效；扫描件会明确报错提示，不会输出空文件。
-- PDF → 图片按 2 倍像素渲染，页数很多时内存占用较高。
+- PDF → 图片在手机端按 1.5 倍渲染，页数很多时内存占用仍然较高。
 - 图片经 canvas 重新编码：PNG 保持无损，JPG/WebP 有质量损失。
 - Word → Markdown 时图片以「（图片未导出）」占位。
+- 调试时可加 `?platform=android` 模拟手机布局（仅影响提示与渲染倍率）。
 
 ## 提审资料
 
