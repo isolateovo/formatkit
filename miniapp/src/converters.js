@@ -29,9 +29,80 @@ function concatBytes(chunks) {
 // 大多数 webview 的 canvas 单边上限在 16384 附近，超过会直接抛错
 const MAX_CANVAS_SIDE = 12000;
 
-async function imageToJpeg(bitmap) {
-  let width = bitmap.width;
-  let height = bitmap.height;
+const MIME_BY_EXT = {
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+  bmp: 'image/bmp',
+  gif: 'image/gif',
+  heic: 'image/heic',
+  heif: 'image/heif',
+  avif: 'image/avif',
+};
+
+export function imageMimeFromName(name) {
+  const ext = String(name || '').toLowerCase().split('.').pop();
+  return MIME_BY_EXT[ext] || '';
+}
+
+/**
+ * 把文件字节解成可绘制对象。
+ *
+ * 手机客户端上 createImageBitmap 经常解不了（例如拿到的是 BMP/GIF，或 Blob 的
+ * MIME 不被接受），所以这里保留 <img> 解码兜底 —— 浏览器显示图片的能力比
+ * createImageBitmap 宽容得多。
+ *
+ * @returns {{width: number, height: number, source: any, release: () => void}}
+ */
+export async function decodeImageSource(bytes, fileName) {
+  const mime = imageMimeFromName(fileName);
+  let bitmapError = null;
+
+  try {
+    const bitmap = await createImageBitmap(new Blob([bytes], { type: mime }));
+    return {
+      width: bitmap.width,
+      height: bitmap.height,
+      source: bitmap,
+      release: () => bitmap.close?.(),
+    };
+  } catch (error) {
+    bitmapError = error;
+  }
+
+  const url = URL.createObjectURL(new Blob([bytes], { type: mime }));
+  try {
+    const element = await new Promise((resolve, reject) => {
+      const image = new Image();
+      image.onload = () => resolve(image);
+      image.onerror = () =>
+        reject(
+          Object.assign(
+            new Error(
+              `无法解析这个图片（${fileName || '未知格式'}），请换成 JPG / PNG 再试`,
+            ),
+            { code: 'IMAGE_DECODE_FAILED', cause: bitmapError },
+          ),
+        );
+      image.src = url;
+    });
+
+    return {
+      width: element.naturalWidth || element.width,
+      height: element.naturalHeight || element.height,
+      source: element,
+      release: () => URL.revokeObjectURL(url),
+    };
+  } catch (error) {
+    URL.revokeObjectURL(url);
+    throw error;
+  }
+}
+
+async function imageToJpeg(decoded) {
+  let width = decoded.width;
+  let height = decoded.height;
   const longest = Math.max(width, height);
   if (longest > MAX_CANVAS_SIDE) {
     const ratio = MAX_CANVAS_SIDE / longest;
@@ -46,10 +117,11 @@ async function imageToJpeg(bitmap) {
   context.fillStyle = '#ffffff';
   context.fillRect(0, 0, canvas.width, canvas.height);
   context.imageSmoothingQuality = 'high';
-  context.drawImage(bitmap, 0, 0, width, height);
+  context.drawImage(decoded.source, 0, 0, width, height);
   const blob = await new Promise((resolve) =>
     canvas.toBlob(resolve, 'image/jpeg', 0.92),
   );
+  if (!blob) throw new Error('这个图片无法转换成 JPEG，请换成 JPG / PNG 再试');
   const data = new Uint8Array(await blob.arrayBuffer());
   return { data, width, height };
 }
@@ -166,11 +238,12 @@ export async function pickImageFiles(files) {
   const prepared = [];
   for (const file of files) {
     const bytes = await file.readBytes();
-    const blob = new Blob([bytes], { type: 'image/*' });
-    const bitmap = await createImageBitmap(blob);
-    const jpeg = await imageToJpeg(bitmap);
-    bitmap.close?.();
-    prepared.push(jpeg);
+    const decoded = await decodeImageSource(bytes, file.name);
+    try {
+      prepared.push(await imageToJpeg(decoded));
+    } finally {
+      decoded.release();
+    }
   }
   return prepared;
 }

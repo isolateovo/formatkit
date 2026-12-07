@@ -3,6 +3,8 @@
  * 全部在浏览器内完成，不联网。
  */
 
+import { decodeImageSource } from './converters.js';
+
 /* ---------------- Excel → CSV ---------------- */
 
 export async function spreadsheetToCsv(file) {
@@ -165,10 +167,10 @@ export async function convertImages(files, options = {}) {
 
   for (const file of files) {
     const bytes = await file.readBytes();
-    const bitmap = await createImageBitmap(new Blob([bytes]), { imageOrientation: 'from-image' });
+    const decoded = await decodeImageSource(bytes, file.name);
 
-    let width = bitmap.width;
-    let height = bitmap.height;
+    let width = decoded.width;
+    let height = decoded.height;
     if (maxSide > 0) {
       const ratio = Math.min(1, maxSide / Math.max(width, height));
       width = Math.max(1, Math.round(width * ratio));
@@ -184,8 +186,8 @@ export async function convertImages(files, options = {}) {
       context.fillRect(0, 0, width, height);
     }
     context.imageSmoothingQuality = 'high';
-    context.drawImage(bitmap, 0, 0, width, height);
-    bitmap.close?.();
+    context.drawImage(decoded.source, 0, 0, width, height);
+    decoded.release();
 
     const blob = await new Promise((resolve) =>
       canvas.toBlob(resolve, mime, mime === 'image/png' ? undefined : quality),
