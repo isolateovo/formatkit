@@ -173,6 +173,16 @@ PDF 不保存 Word 的段落结构，PDF→Word 是按版面重建，不承诺 1
 - 临时文件在程序退出后清理；
 - 唯一会联网的动作是「下载增强引擎」，且只下载引擎压缩包本身，不涉及你的文档。
 
+## 小黑盒小程序（工坊版）
+
+除了桌面版，还有一个跑在小黑盒客户端里的轻量伴生小程序（源码在 [`miniapp/`](miniapp/)）：
+
+- 图片 → PDF、Word → Markdown / HTML、Markdown / TXT → HTML，全部在客户端本机完成，不联网、不上传；
+- PDF → Word / Excel、Office → PDF 这类需要本地引擎的重能力，仍然由桌面版完成；
+- 只声明 `filesystem` 与 `clipboard` 两项权限，没有申请网络权限。
+
+小程序 ID：`01a24f5d-4df3-7321-97c5-c6bb8e2bfa0d`。开发和提审说明见 [`miniapp/README.md`](miniapp/README.md)。
+
 ## 从源码运行
 
 ```powershell

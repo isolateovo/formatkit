@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>FormatKit 格式转换</title>
+  </head>
+  <body>
+    <div class="app">
+      <header class="brand">
+        <img class="brand-icon" data-testid="brand-icon" alt="" />
+        <div class="brand-text">
+          <h1>FormatKit</h1>
+          <p>本地格式转换 · 文件不出本机</p>
+        </div>
+      </header>
+
+      <nav class="tabs" role="tablist" aria-label="页面切换">
+        <button type="button" role="tab" class="tab is-active" data-tab="convert" aria-selected="true">转换</button>
+        <button type="button" role="tab" class="tab" data-tab="desktop" aria-selected="false">电脑版</button>
+        <button type="button" role="tab" class="tab" data-tab="about" aria-selected="false">关于</button>
+      </nav>
+
+      <main>
+        <section class="panel is-active" data-panel="convert">
+          <p class="hint">
+            选择文件后在本机直接转换，不上传、不联网。转换完可保存到指定位置。
+          </p>
+
+          <ul class="tools">
+            <li class="tool" data-tool="image-pdf">
+              <div class="tool-head">
+                <span class="tool-badge badge-image">图</span>
+                <div>
+                  <h2>图片 → PDF</h2>
+                  <p>多张图片合成一份 PDF，可保持原尺寸或按 A4 排版。</p>
+                </div>
+              </div>
+              <div class="tool-actions">
+                <label class="field">
+                  <span>页面</span>
+                  <select class="page-size" data-for="image-pdf">
+                    <option value="original" selected>原图尺寸</option>
+                    <option value="a4">A4 居中</option>
+                  </select>
+                </label>
+                <button type="button" class="run" data-run="image-pdf">选择图片</button>
+              </div>
+            </li>
+
+            <li class="tool" data-tool="docx-md">
+              <div class="tool-head">
+                <span class="tool-badge badge-docx">W</span>
+                <div>
+                  <h2>Word → Markdown</h2>
+                  <p>保留标题、列表、表格与加粗；图片位置以占位文字标注。</p>
+                </div>
+              </div>
+              <div class="tool-actions">
+                <button type="button" class="run" data-run="docx-md">选择 .docx</button>
+              </div>
+            </li>
+
+            <li class="tool" data-tool="docx-html">
+              <div class="tool-head">
+                <span class="tool-badge badge-docx">W</span>
+                <div>
+                  <h2>Word → HTML</h2>
+                  <p>输出单文件网页，自带排版样式，可直接发到浏览器或仓库。</p>
+                </div>
+              </div>
+              <div class="tool-actions">
+                <button type="button" class="run" data-run="docx-html">选择 .docx</button>
+              </div>
+            </li>
+
+            <li class="tool" data-tool="md-html">
+              <div class="tool-head">
+                <span class="tool-badge badge-md">M</span>
+                <div>
+                  <h2>Markdown / TXT → HTML</h2>
+                  <p>把笔记或说明文档变成带样式的网页，方便分享和归档。</p>
+                </div>
+              </div>
+              <div class="tool-actions">
+                <button type="button" class="run" data-run="md-html">选择 .md / .txt</button>
+              </div>
+            </li>
+          </ul>
+
+          <p class="status" data-testid="status" role="status" aria-live="polite"></p>
+
+          <div class="result" data-testid="result" hidden>
+            <div class="result-main">
+              <strong data-testid="result-name"></strong>
+              <span data-testid="result-meta"></span>
+            </div>
+            <button type="button" class="save" data-testid="save-button">保存文件</button>
+          </div>
+        </section>
+
+        <section class="panel" data-panel="desktop" hidden>
+          <h2 class="section-title">电脑版才能做的转换</h2>
+          <p class="hint">
+            小程序的运行环境不能加载 Office、LibreOffice 等本地引擎，所以下面这些能力做成了桌面版：
+            解压即用，不装环境，文件同样不出本机。
+          </p>
+
+          <ul class="matrix">
+            <li><span>PDF → Word</span><em>桌面版</em></li>
+            <li><span>PDF → Excel</span><em>桌面版</em></li>
+            <li><span>PDF → Markdown / TXT</span><em>桌面版</em></li>
+            <li><span>Word / Excel / PPT → PDF</span><em>桌面版</em></li>
+            <li><span>小图转 PDF、Word 转 Markdown</span><em>本小程序即可</em></li>
+          </ul>
+
+          <h2 class="section-title">下载哪个包</h2>
+          <div class="packs">
+            <div class="pack">
+              <strong>lite 精简版</strong>
+              <span>约 90 MB · 自带 PDF 与文本转换</span>
+            </div>
+            <div class="pack">
+              <strong>full 完整版</strong>
+              <span>约 400 MB · 内置 LibreOffice 与 Pandoc，无 Office 也能转</span>
+            </div>
+          </div>
+
+          <div class="steps">
+            <p>1. 在电脑上打开下面的地址，下载 zip</p>
+            <p>2. 整包解压，双击 <code>FormatKit.exe</code></p>
+            <p>3. 首次运行若出现 SmartScreen，点「更多信息 → 仍要运行」</p>
+          </div>
+
+          <button type="button" class="copy" data-testid="copy-link">
+            复制下载地址
+          </button>
+          <p class="mono" data-testid="repo-url">github.com/isolateovo/formatkit/releases/latest</p>
+        </section>
+
+        <section class="panel" data-panel="about" hidden>
+          <h2 class="section-title">关于</h2>
+          <dl class="about-list">
+            <div><dt>版本</dt><dd>0.1.0（工坊版）</dd></div>
+            <div><dt>桌面版</dt><dd>v0.2.3，MIT 开源</dd></div>
+            <div><dt>仓库</dt><dd class="mono">github.com/isolateovo/formatkit</dd></div>
+            <div><dt>处理方式</dt><dd>全部在本机完成，不上传文件</dd></div>
+          </dl>
+          <p class="hint">
+            工坊版负责轻量转换与电脑版入口；PDF 版面重建、Office 高保真导出这类重活，
+            需要桌面版的本地引擎。
+          </p>
+          <p class="hint">
+            桌面版图标素材来自用户提供的图片，版权归原作者；详见仓库 ICON_NOTICE.md。
+          </p>
+        </section>
+      </main>
+    </div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

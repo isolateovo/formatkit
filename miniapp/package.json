@@ -1,0 +1,52 @@
+{
+  "name": "formatkit-miniapp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "heybox": {
+    "miniProgramId": "01a24f5d-4df3-7321-97c5-c6bb8e2bfa0d",
+    "name": "FormatKit 格式转换",
+    "category": "other",
+    "icon": "assets/icon-200.png",
+    "coverImages": [
+      "assets/cover-510x272.png"
+    ],
+    "platforms": [
+      "windows",
+      "macos",
+      "android",
+      "ios"
+    ],
+    "window": {
+      "defaultWidth": 560,
+      "defaultHeight": 880,
+      "minWidth": 380,
+      "minHeight": 600,
+      "resizable": true
+    },
+    "permissions": {
+      "filesystem": {
+        "enabled": true
+      },
+      "clipboard": {
+        "enabled": true
+      }
+    },
+    "desc": "把图片合成 PDF、Word 转 Markdown/HTML、Markdown 转网页，全部在本机完成；同时提供 FormatKit 电脑版下载入口。"
+  },
+  "scripts": {
+    "hb-sdk": "hb-sdk",
+    "dev": "hb-sdk dev",
+    "build": "hb-sdk build",
+    "deploy": "hb-sdk remote deploy"
+  },
+  "dependencies": {
+    "@heybox/hb-sdk": "^0.10.1",
+    "mammoth": "^1.13.1",
+    "marked": "^18.4.0",
+    "turndown": "^7.2.5"
+  },
+  "devDependencies": {
+    "vite": "^8.0.12"
+  }
+}
